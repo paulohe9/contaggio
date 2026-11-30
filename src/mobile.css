@@ -1,0 +1,8 @@
+/* Ajustes extras para celular */
+@media (max-width: 768px) {
+  /* cartões de números mais compactos */
+  [style*="padding: 18px 20px"][style*="border-radius: 16px"] { padding: 12px !important; gap: 8px !important; }
+  [style*="width: 46px"][style*="height: 46px"] { display: none !important; }
+  [style*="font-size: 22px"][style*="font-weight: 800"] { font-size: 18px !important; }
+  [style*="font-size: 20px"][style*="rgb(148, 163, 184)"] { display: none !important; }
+}
