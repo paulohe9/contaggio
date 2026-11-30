@@ -19,6 +19,9 @@ const miniBtn = {
   background: 'white', color: '#475569', fontSize: 11.5, fontWeight: 600, cursor: 'pointer',
 }
 
+const r2 = (n) => Math.round(n * 100) / 100
+const num = (s) => r2(Number(String(s ?? '').replace(',', '.')) || 0)
+
 async function ajustarSaldo(contaId, delta) {
   if (!contaId || !delta) return
   const { data } = await supabase.from('bank_accounts').select('balance').eq('id', contaId).single()
@@ -99,7 +102,7 @@ export default function Conciliacao({ contas, clientes, transacoes, onMudou }) {
     const v = Math.abs(Number(mov.valor))
     if (modo === 'novo') setForm({ description: (mov.descricao || '').replace(/^Cobrança recebida - fatura nr\. \d+ ?/, ''), category: '', client_id: '', notes: '' })
     else if (modo === 'distribuicao') setForm({ socio: '', valorDist: v.toFixed(2), descResto: 'Plano telefônico', catResto: 'Despesa Administrativa' })
-    else setForm({ busca: '', titulo: '' })
+    else setForm({ busca: '', sel: {} })
     setModal({ modo, mov })
   }
 
@@ -108,22 +111,66 @@ export default function Conciliacao({ contas, clientes, transacoes, onMudou }) {
     if (error) throw new Error(error.message)
   }
 
+  // Marca/desmarca um título. O valor sugerido já é o que sobra do movimento (permite baixa parcial).
+  function alternar(t) {
+    setForm(f => {
+      const sel = { ...(f.sel || {}) }
+      if (sel[t.id] != null) delete sel[t.id]
+      else {
+        const v = Math.abs(Number(modal.mov.valor))
+        const usado = Object.values(sel).reduce((s, x) => s + num(x), 0)
+        const resta = r2(v - usado)
+        sel[t.id] = (resta > 0.004 ? Math.min(Number(t.amount), resta) : Number(t.amount)).toFixed(2)
+      }
+      return { ...f, sel }
+    })
+  }
+
   async function confirmarBaixa() {
     const { mov } = modal
-    const t = tituloDe(form.titulo)
-    if (!t) { alert('Escolha um título.'); return }
+    const itens = Object.entries(form.sel || {}).map(([id, v]) => ({ t: tituloDe(id), v: num(v) })).filter(x => x.t)
+    if (!itens.length) { alert('Escolha pelo menos um título.'); return }
+    if (itens.some(x => !(x.v > 0) || x.v > Number(x.t.amount) + 0.005)) { alert('Confira os valores: cada baixa precisa ser maior que zero e não pode passar do valor do título.'); return }
     const v = Math.abs(Number(mov.valor))
-    if (Math.abs(Number(t.amount) - v) > 0.005 && !confirm(`O título é de ${fmtBRL(t.amount)} e o extrato mostra ${fmtBRL(v)}. Baixar mesmo assim?`)) return
+    const total = r2(itens.reduce((s, x) => s + x.v, 0))
+    if (Math.abs(total - v) > 0.005 && !confirm(`A soma das baixas é ${fmtBRL(total)} e o movimento é de ${fmtBRL(v)} (diferença de ${fmtBRL(Math.abs(v - total))}). Conciliar mesmo assim?`)) return
     setSaving(true)
     try {
-      const { error } = await supabase.from('financial_transactions').update({
-        status: 'pago', data_pagamento: mov.data, payment_date: mov.data, bank_account_id: contaId, updated_at: new Date().toISOString(),
-      }).eq('id', t.id)
-      if (error) throw new Error(error.message)
-      await ajustarSaldo(contaId, t.type === 'receber' ? Number(t.amount) : -Number(t.amount))
-      await finalizar(mov, { transacao_id: t.id, motivo: 'Conciliado manualmente' })
+      const agora = new Date().toISOString()
+      const partes = []
+      let principal = null
+      for (const { t, v: vi } of itens) {
+        const resto = r2(Number(t.amount) - vi)
+        const nome = t.clients?.razao_social || t.description
+        let idPago = t.id
+        if (resto > 0.004) {
+          // baixa parcial: o que foi pago vira um lançamento pago e o título original fica em aberto só com o saldo
+          const { data: novo, error } = await supabase.from('financial_transactions').insert({
+            type: t.type, description: `${t.description || ''} (pagamento parcial)`.trim(), amount: vi, due_date: t.due_date, status: 'pago',
+            data_pagamento: mov.data, payment_date: mov.data, bank_account_id: contaId, category: t.category || null, client_id: t.client_id || null,
+            notes: `Baixa parcial de ${fmtBRL(vi)} do título de ${fmtBRL(t.amount)}. Saldo restante: ${fmtBRL(resto)}.`, is_recurring: false,
+          }).select('id').single()
+          if (error) throw new Error(error.message)
+          idPago = novo.id
+          const { error: e2 } = await supabase.from('financial_transactions').update({
+            amount: resto, notes: [t.notes, `Pagamento parcial de ${fmtBRL(vi)} em ${fmtData(mov.data)}.`].filter(Boolean).join(' · '), updated_at: agora,
+          }).eq('id', t.id)
+          if (e2) throw new Error(e2.message)
+          partes.push(`${nome} ${fmtBRL(vi)} (parcial, restam ${fmtBRL(resto)})`)
+        } else {
+          const { error } = await supabase.from('financial_transactions').update({
+            status: 'pago', data_pagamento: mov.data, payment_date: mov.data, bank_account_id: contaId, updated_at: agora,
+          }).eq('id', t.id)
+          if (error) throw new Error(error.message)
+          partes.push(`${nome} ${fmtBRL(vi)}`)
+        }
+        if (!principal) principal = idPago
+      }
+      await ajustarSaldo(contaId, mov.valor > 0 ? total : -total)
+      const simples = itens.length === 1 && partes[0].indexOf('parcial') < 0
+      await finalizar(mov, { transacao_id: principal, motivo: simples ? 'Conciliado manualmente' : `Conciliado manualmente: ${partes.join(' + ')}` })
       setModal(null); await carregar(); onMudou && onMudou()
-    } catch (e) { alert('Erro: ' + e.message) }
+    } catch (e) { alert('Erro: ' + e.message + '\nSe algum título já foi baixado, confira na lista antes de tentar de novo.') }
     setSaving(false)
   }
 
@@ -195,18 +242,25 @@ export default function Conciliacao({ contas, clientes, transacoes, onMudou }) {
     const entrada = modal.mov.valor > 0
     const v = Math.abs(Number(modal.mov.valor))
     const q = (form.busca || '').toLowerCase()
+    const desc = (modal.mov.descricao || '').toLowerCase()
     return transacoes
       .filter(t => t.type === (entrada ? 'receber' : 'pagar') && t.status === 'pendente')
       .filter(t => !q || `${t.description || ''} ${t.clients?.razao_social || ''}`.toLowerCase().includes(q))
-      .map(t => ({ t, igual: Math.abs(Number(t.amount) - v) < 0.005 }))
-      .sort((a, b) => Number(b.igual) - Number(a.igual) || (a.t.due_date || '').localeCompare(b.t.due_date || ''))
-      .slice(0, 60)
+      .map(t => {
+        const cli = (t.clients?.razao_social || '').toLowerCase().split(' ')[0]
+        return { t, igual: Math.abs(Number(t.amount) - v) < 0.005, mesmo: cli.length > 3 && desc.includes(cli) }
+      })
+      .sort((a, b) => Number(b.mesmo) - Number(a.mesmo) || Number(b.igual) - Number(a.igual) || (a.t.due_date || '').localeCompare(b.t.due_date || ''))
+      .slice(0, 80)
   }, [modal, form.busca, transacoes])
 
   const abas = [['pendentes', `Falta conciliar (${pend.length})`], ['conciliados', 'Conciliados'], ['ignorados', 'Ignorados']]
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
   const mov = modal?.mov
   const entrada = mov ? mov.valor > 0 : false
+  const somaSel = r2(Object.values(form.sel || {}).reduce((s, x) => s + num(x), 0))
+  const restaMov = mov ? r2(Math.abs(Number(mov.valor)) - somaSel) : 0
+  const qtdSel = Object.keys(form.sel || {}).length
 
   return (
     <div>
@@ -248,7 +302,7 @@ export default function Conciliacao({ contas, clientes, transacoes, onMudou }) {
 
       <div style={{ background: 'white', borderRadius: 16, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
         <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+          <table className="ct-cards" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
             <thead>
               <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
                 {['Data', 'Movimento no Asaas', 'Valor', ver === 'pendentes' ? 'Por que está na fila' : 'Situação', ver === 'pendentes' ? 'Ações' : ''].map(h => (
@@ -282,7 +336,7 @@ export default function Conciliacao({ contas, clientes, transacoes, onMudou }) {
                     <td style={{ padding: '11px 16px' }}>
                       {ver === 'pendentes' && (
                         <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                          <button style={{ ...miniBtn, color: '#059669', borderColor: '#bbf7d0', background: '#f0fdf4' }} onClick={() => abrir('baixar', m)}>{m.valor > 0 ? '✓ Baixar título' : '✓ Vincular a pagar'}</button>
+                          <button style={{ ...miniBtn, color: '#059669', borderColor: '#bbf7d0', background: '#f0fdf4' }} onClick={() => abrir('baixar', m)}>{m.valor > 0 ? '✓ Baixar título(s)' : '✓ Vincular a pagar'}</button>
                           <button style={miniBtn} onClick={() => abrir('novo', m)}>{m.valor > 0 ? '＋ Lançar recebimento' : '＋ Lançar despesa'}</button>
                           {m.valor < 0 && <button style={{ ...miniBtn, color: '#b45309', borderColor: '#fde68a', background: '#fffbeb' }} onClick={() => abrir('distribuicao', m)}>💰 Distribuição</button>}
                           <button style={{ ...miniBtn, color: '#94a3b8' }} onClick={() => ignorar(m)}>Ignorar</button>
@@ -299,30 +353,51 @@ export default function Conciliacao({ contas, clientes, transacoes, onMudou }) {
       </div>
 
       {/* Baixar / vincular a título existente */}
-      <Modal open={modal?.modo === 'baixar'} onClose={() => setModal(null)} title={entrada ? 'Baixar título a receber' : 'Vincular a conta a pagar'} size="lg">
+      <Modal open={modal?.modo === 'baixar'} onClose={() => setModal(null)} title={entrada ? 'Baixar títulos a receber' : 'Vincular a contas a pagar'} size="lg">
         {mov && (
           <div>
             <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '10px 12px', fontSize: 12.5, marginBottom: 12 }}>
               <strong>{fmtBRL(mov.valor)}</strong> em {fmtData(mov.data)} · {(mov.descricao || '').replace(/^Cobrança recebida - /, '')}
             </div>
             <input value={form.busca || ''} onChange={e => set('busca', e.target.value)} placeholder="🔍 Buscar título ou cliente..." style={{ ...inputBase, width: '100%', marginBottom: 10 }} />
-            <div style={{ maxHeight: 320, overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: 10 }}>
+            <div style={{ fontSize: 11.5, color: '#64748b', marginBottom: 8 }}>Marque um ou mais títulos (ex.: dois honorários do mesmo cliente). Para pagamento parcial, diminua o valor a baixar.</div>
+            <div style={{ maxHeight: 300, overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: 10 }}>
               {candidatos.length === 0 && <div style={{ padding: 24, textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>Nenhum título em aberto. Use “Lançar” para criar um já baixado.</div>}
-              {candidatos.map(({ t, igual }) => (
-                <label key={t.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '9px 12px', borderBottom: '1px solid #f1f5f9', cursor: 'pointer', background: form.titulo === t.id ? '#eff6ff' : 'white' }}>
-                  <input type="radio" name="tit" checked={form.titulo === t.id} onChange={() => set('titulo', t.id)} />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontWeight: 600, fontSize: 12.5, color: '#1e293b' }}>{t.clients?.razao_social || t.description}</div>
-                    <div style={{ fontSize: 11, color: '#94a3b8' }}>{t.description} · vence {fmtData(t.due_date)}</div>
+              {candidatos.map(({ t, igual, mesmo }) => {
+                const marcado = form.sel?.[t.id] != null
+                const vi = marcado ? num(form.sel[t.id]) : 0
+                return (
+                  <div key={t.id} style={{ padding: '9px 12px', borderBottom: '1px solid #f1f5f9', background: marcado ? '#eff6ff' : 'white' }}>
+                    <label style={{ display: 'flex', gap: 10, alignItems: 'center', cursor: 'pointer', flexWrap: 'wrap' }}>
+                      <input type="checkbox" checked={marcado} onChange={() => alternar(t)} />
+                      <div style={{ flex: 1, minWidth: 140 }}>
+                        <div style={{ fontWeight: 600, fontSize: 12.5, color: '#1e293b' }}>{t.clients?.razao_social || t.description}</div>
+                        <div style={{ fontSize: 11, color: '#94a3b8' }}>{t.description} · vence {fmtData(t.due_date)}</div>
+                      </div>
+                      {mesmo && <Badge color="blue">mesmo cliente</Badge>}
+                      {igual && <Badge color="green">mesmo valor</Badge>}
+                      <div style={{ fontWeight: 800, fontFamily: 'monospace', fontSize: 13 }}>{fmtBRL(t.amount)}</div>
+                    </label>
+                    {marcado && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '8px 0 0 26px', flexWrap: 'wrap', fontSize: 12, color: '#475569' }}>
+                        Valor a baixar (R$)
+                        <input type="number" step="0.01" min="0" max={t.amount} value={form.sel[t.id]} onChange={e => setForm(f => ({ ...f, sel: { ...f.sel, [t.id]: e.target.value } }))} style={{ ...inputBase, width: 120 }} />
+                        {vi > 0 && vi < Number(t.amount) - 0.005 && <span style={{ color: '#b45309', fontWeight: 600 }}>parcial · restam {fmtBRL(Number(t.amount) - vi)} em aberto</span>}
+                      </div>
+                    )}
                   </div>
-                  {igual && <Badge color="green">mesmo valor</Badge>}
-                  <div style={{ fontWeight: 800, fontFamily: 'monospace', fontSize: 13 }}>{fmtBRL(t.amount)}</div>
-                </label>
-              ))}
+                )
+              })}
+            </div>
+            <div style={{ marginTop: 10, padding: '9px 12px', borderRadius: 10, fontSize: 12.5, fontWeight: 600,
+              background: qtdSel && Math.abs(restaMov) < 0.005 ? '#f0fdf4' : '#fffbeb', color: qtdSel && Math.abs(restaMov) < 0.005 ? '#166534' : '#92400e',
+              border: `1px solid ${qtdSel && Math.abs(restaMov) < 0.005 ? '#bbf7d0' : '#fde68a'}` }}>
+              {qtdSel} título(s) · baixando {fmtBRL(somaSel)} de {fmtBRL(Math.abs(mov.valor))}
+              {qtdSel > 0 && (Math.abs(restaMov) < 0.005 ? ' · ✓ confere com o extrato' : restaMov > 0 ? ` · faltam ${fmtBRL(restaMov)}` : ` · passou ${fmtBRL(-restaMov)}`)}
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
               <Btn variant="secondary" onClick={() => setModal(null)}>Cancelar</Btn>
-              <Btn variant="success" onClick={confirmarBaixa} disabled={saving || !form.titulo}>{saving ? 'Salvando…' : 'Baixar e conciliar'}</Btn>
+              <Btn variant="success" onClick={confirmarBaixa} disabled={saving || !qtdSel}>{saving ? 'Salvando…' : 'Baixar e conciliar'}</Btn>
             </div>
           </div>
         )}

@@ -69,6 +69,7 @@ export default function Financeiro() {
   // Distribuição
   const [distributions, setDistributions] = useState([])
   const [showDistModal, setShowDistModal] = useState(false)
+  const [distDel, setDistDel] = useState(null) // { d, devolver, conta }
   const [distForm, setDistForm] = useState({ month: hojeISO().slice(0, 7), rayssa: '', paulo: '', rilary: '', notes: '', bank_account_id: '' })
 
   useEffect(() => { fetchTudo() }, [])
@@ -279,19 +280,10 @@ export default function Financeiro() {
 
   async function salvarReserva(e) {
     e.preventDefault(); setSaving(true)
-    const { bank_account_id, ...resto } = reservaForm
+    const { bank_account_id, ...resto } = reservaForm // eslint-disable-line no-unused-vars
     const { error } = await supabase.from('reserva_movements').insert({ ...resto, amount: Number(reservaForm.amount) })
     if (error) { alert('Erro: ' + error.message); setSaving(false); return }
-    // Baixa/credita na conta bancária de origem
-    if (bank_account_id) {
-      const conta = contas.find(c => c.id === bank_account_id)
-      if (conta) {
-        const delta = reservaForm.type === 'deposito' ? -Number(reservaForm.amount) : Number(reservaForm.amount)
-        const novoSaldo = Number(conta.balance) + delta
-        await supabase.from('bank_accounts').update({ balance: novoSaldo }).eq('id', bank_account_id)
-        setContas(cs => cs.map(c => c.id === bank_account_id ? { ...c, balance: novoSaldo } : c))
-      }
-    }
+    // A reserva fica na mesma conta bancária: o saldo da conta já a inclui, então nada é debitado/creditado aqui.
     setSaving(false); setShowReservaModal(false)
     setReservaForm({ type: 'deposito', amount: '', date: new Date().toISOString().slice(0,10), description: '', bank_account_id: '' })
     fetchTudo()
@@ -320,6 +312,15 @@ export default function Financeiro() {
     setSaving(false); setShowDistModal(false)
     setDistForm({ month: new Date().toISOString().slice(0,7), rayssa: '', paulo: '', rilary: '', notes: '', bank_account_id: '' })
     fetchTudo()
+  }
+
+  async function excluirDistribuicao() {
+    const { d, devolver, conta } = distDel
+    setSaving(true)
+    const { data, error } = await supabase.from('profit_distributions').delete().eq('id', d.id).select('id')
+    if (error || !data || !data.length) { alert('Não foi possível excluir. ' + (error?.message || 'Sem permissão ou o lançamento já não existe.')); setSaving(false); return }
+    if (devolver && conta) await ajustarSaldo(conta, Number(d.amount))
+    setSaving(false); setDistDel(null); fetchTudo()
   }
 
   // Reserva: saldo atual e histórico mensal
@@ -570,7 +571,7 @@ export default function Financeiro() {
     return (
       <div style={{ background: 'white', borderRadius: 16, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
         <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+          <table className="ct-cards" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
             <thead>
               <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
                 {[tipo === 'receber' ? 'Cliente / Descrição' : 'Descrição', 'Categoria', 'Vencimento', 'Valor', 'Situação', 'Ações'].map(h => (
@@ -716,8 +717,25 @@ export default function Financeiro() {
       {/* ─── VISÃO GERAL ─── */}
       {tab === 'visao_geral' && (
         <div>
+          <div style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: 16, padding: '14px 18px', marginBottom: 14, display: 'flex', flexWrap: 'wrap', gap: '10px 26px', alignItems: 'center' }}>
+            <div>
+              <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em' }}>🏦 Saldo em conta</div>
+              <div style={{ fontSize: 22, fontWeight: 800, color: saldoTotal >= 0 ? '#0f172a' : '#dc2626' }}>{fmt(saldoTotal)}</div>
+            </div>
+            <div style={{ fontSize: 20, color: '#94a3b8' }}>=</div>
+            <div>
+              <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em' }}>💵 Disponível (sem a reserva)</div>
+              <div style={{ fontSize: 22, fontWeight: 800, color: saldoTotal - reservaSaldo >= 0 ? '#059669' : '#dc2626' }}>{fmt(saldoTotal - reservaSaldo)}</div>
+            </div>
+            <div style={{ fontSize: 20, color: '#94a3b8' }}>+</div>
+            <div>
+              <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em' }}>🐷 Reserva</div>
+              <div style={{ fontSize: 22, fontWeight: 800, color: '#7c3aed' }}>{fmt(reservaSaldo)}</div>
+            </div>
+            <div style={{ fontSize: 11.5, color: '#64748b', flex: 1, minWidth: 200 }}>A reserva está na mesma conta bancária, por isso o saldo em conta já a inclui.</div>
+          </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 12, marginBottom: 18 }}>
-            <StatCard label="Saldo em contas" value={fmt(saldoTotal)} icon="🏦" bg="#eff6ff" border="#bfdbfe" />
+            <StatCard label="Saldo em contas (com reserva)" value={fmt(saldoTotal)} icon="🏦" bg="#eff6ff" border="#bfdbfe" />
             <StatCard label="A receber" value={fmt(soma(indR.abertos))} icon="📥" bg="#f0fdf4" border="#bbf7d0" />
             <StatCard label="A pagar" value={fmt(soma(indP.abertos))} icon="📤" bg="#fef2f2" border="#fecaca" />
             <StatCard label="Recebido no mês" value={fmt(soma(indR.pagosMes))} icon="📈" bg="#f0fdf4" border="#bbf7d0" />
@@ -950,6 +968,23 @@ export default function Financeiro() {
                         ) : null
                       })}
                     </div>
+                    <div style={{ marginTop: 8 }}>
+                      {distMes.map(d => {
+                        const auto = /^Pix Asaas/.test(d.notes || '')
+                        return (
+                          <div key={d.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, padding: '4px 0', flexWrap: 'wrap' }}>
+                            <span style={{ fontWeight: 700, color: PARCEIRO_COR[d.partner], minWidth: 54 }}>{PARCEIRO_LABEL[d.partner]}</span>
+                            <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>{fmt(Number(d.amount))}</span>
+                            <Badge color={auto ? 'green' : 'orange'}>{auto ? 'Conciliado (Pix Asaas)' : 'Lançamento manual'}</Badge>
+                            <span style={{ color: '#94a3b8', flex: 1, minWidth: 80 }}>{d.paid_on ? fmtData(d.paid_on) : ''}{d.notes && !auto ? ` · ${d.notes}` : ''}</span>
+                            <button title="Excluir este lançamento" onClick={() => setDistDel({ d, devolver: !auto, conta: contas[0]?.id || '' })}
+                              style={{ border: '1px solid #fecaca', background: '#fef2f2', color: '#dc2626', borderRadius: 8, padding: '4px 8px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11.5, fontWeight: 600 }}>
+                              <Trash2 size={12} /> Excluir
+                            </button>
+                          </div>
+                        )
+                      })}
+                    </div>
                   </div>
                 )
               })
@@ -958,26 +993,43 @@ export default function Financeiro() {
         </div>
       )}
 
+      {/* Excluir lançamento de distribuição */}
+      <Modal open={!!distDel} onClose={() => setDistDel(null)} title="Excluir distribuição">
+        {distDel && (
+          <div>
+            <div style={{ fontSize: 13, color: '#334155', marginBottom: 12 }}>
+              Excluir a distribuição de <strong>{PARCEIRO_LABEL[distDel.d.partner]}</strong> de <strong>{fmt(Number(distDel.d.amount))}</strong> ({distDel.d.month.slice(5, 7)}/{distDel.d.month.slice(0, 4)}) — {/^Pix Asaas/.test(distDel.d.notes || '') ? 'lançamento conciliado com o Asaas' : 'lançamento manual'}?
+            </div>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5, color: '#1e293b', marginBottom: 10, cursor: 'pointer' }}>
+              <input type="checkbox" checked={distDel.devolver} onChange={e => setDistDel(s => ({ ...s, devolver: e.target.checked }))} />
+              Devolver {fmt(Number(distDel.d.amount))} ao saldo da conta (este lançamento tinha debitado o saldo)
+            </label>
+            {distDel.devolver && (
+              <Select label="Conta" value={distDel.conta} onChange={e => setDistDel(s => ({ ...s, conta: e.target.value }))}>
+                {contas.map(c => <option key={c.id} value={c.id}>{c.name} — {c.bank} ({fmt(Number(c.balance))})</option>)}
+              </Select>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
+              <Btn variant="secondary" onClick={() => setDistDel(null)}>Cancelar</Btn>
+              <Btn variant="danger" onClick={excluirDistribuicao} disabled={saving}>{saving ? 'Excluindo...' : 'Excluir'}</Btn>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       {/* Modal Reserva */}
       <Modal open={showReservaModal} onClose={() => setShowReservaModal(false)} title="Movimentar Reserva">
         <form onSubmit={salvarReserva}>
           <Select label="Tipo *" value={reservaForm.type} onChange={e => setReservaForm(f => ({ ...f, type: e.target.value }))}>
-            <option value="deposito">⬆️ Depósito (transferir para reserva)</option>
-            <option value="retirada">⬇️ Retirada (transferir da reserva)</option>
-          </Select>
-          <Select label="Conta de origem *" value={reservaForm.bank_account_id} onChange={e => setReservaForm(f => ({ ...f, bank_account_id: e.target.value }))} required>
-            <option value="">Selecione a conta</option>
-            {contas.map(c => <option key={c.id} value={c.id}>{c.name} — {c.bank} ({fmt(Number(c.balance))})</option>)}
+            <option value="deposito">⬆️ Depósito (separar para a reserva)</option>
+            <option value="retirada">⬇️ Retirada (voltar para o disponível)</option>
           </Select>
           <Input label="Valor (R$) *" type="number" step="0.01" min="0" value={reservaForm.amount} onChange={e => setReservaForm(f => ({ ...f, amount: e.target.value }))} required />
           <Input label="Data *" type="date" value={reservaForm.date} onChange={e => setReservaForm(f => ({ ...f, date: e.target.value }))} required />
           <Input label="Descrição" value={reservaForm.description} onChange={e => setReservaForm(f => ({ ...f, description: e.target.value }))} placeholder="Ex: Reserva de março..." />
-          {reservaForm.bank_account_id && reservaForm.amount && (
-            <div style={{ background: reservaForm.type === 'deposito' ? '#fef3c7' : '#f0fdf4', border: `1px solid ${reservaForm.type === 'deposito' ? '#fde68a' : '#bbf7d0'}`, borderRadius: 8, padding: '8px 12px', fontSize: 12, color: reservaForm.type === 'deposito' ? '#92400e' : '#166534' }}>
-              {reservaForm.type === 'deposito' ? '📉 Saldo da conta será reduzido em ' : '📈 Saldo da conta será aumentado em '}
-              <strong>{fmt(Number(reservaForm.amount))}</strong>
-            </div>
-          )}
+          <div style={{ background: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: 8, padding: '8px 12px', fontSize: 12, color: '#5b21b6', marginBottom: 8 }}>
+            🐷 A reserva fica na mesma conta bancária, então o saldo da conta não muda. Isto só separa quanto do saldo é reserva.
+          </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
             <Btn variant="secondary" onClick={() => setShowReservaModal(false)}>Cancelar</Btn>
             <Btn type="submit" disabled={saving}>{saving ? 'Salvando...' : 'Registrar Transferência'}</Btn>
