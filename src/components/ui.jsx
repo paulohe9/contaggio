@@ -2,7 +2,7 @@
 
 export function PageHeader({ title, subtitle, actions }) {
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24, gap: 16 }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24, gap: 16, flexWrap: 'wrap' }}>
       <div>
         <h1 style={{ fontSize: 24, fontWeight: 700, color: '#0f172a', margin: 0 }}>{title}</h1>
         {subtitle && <p style={{ color: '#64748b', fontSize: 13, marginTop: 4 }}>{subtitle}</p>}
@@ -183,14 +183,14 @@ export function EmptyState({ icon, title, description, action }) {
 
 export function TabBar({ tabs, active, onChange }) {
   return (
-    <div style={{ display: 'flex', gap: 2, borderBottom: '1px solid #e2e8f0', marginBottom: 20 }}>
+    <div style={{ display: 'flex', gap: 2, borderBottom: '1px solid #e2e8f0', marginBottom: 20, overflowX: 'auto', overflowY: 'hidden' }}>
       {tabs.map(t => (
         <button key={t.key} onClick={() => onChange(t.key)} style={{
           padding: '10px 18px', fontSize: 13, fontWeight: active === t.key ? 600 : 400,
           color: active === t.key ? '#2563eb' : '#64748b', background: 'none', border: 'none',
           borderBottom: active === t.key ? '2px solid #2563eb' : '2px solid transparent',
           cursor: 'pointer', transition: 'all 0.15s', marginBottom: -1,
-          display: 'flex', alignItems: 'center', gap: 6,
+          display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, whiteSpace: 'nowrap',
         }}>
           {t.icon && <span>{t.icon}</span>}
           {t.label}

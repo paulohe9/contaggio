@@ -53,6 +53,8 @@ export default function Layout({ children }) {
     return () => { clearTimeout(timer); eventos.forEach(ev => window.removeEventListener(ev, reiniciar)) }
   }, [])
   const [collapsed, setCollapsed] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false) // menu lateral no celular
+  useEffect(() => { setMenuOpen(false) }, [location.pathname])
   const [gruposAbertos, setGruposAbertos] = useState({ comercial: true })
 
   const allNavItems = [
@@ -119,9 +121,10 @@ export default function Layout({ children }) {
   }
 
   return (
-    <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: '#f1f5f9' }}>
+    <div className="ct-root" style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: '#f1f5f9' }}>
+      {menuOpen && <div className="ct-overlay" onClick={() => setMenuOpen(false)} />}
       {/* Sidebar */}
-      <aside style={{
+      <aside className={`ct-aside${menuOpen ? ' open' : ''}`} style={{
         width: collapsed ? 68 : 240,
         minWidth: collapsed ? 68 : 240,
         background: DARK,
@@ -231,7 +234,7 @@ export default function Layout({ children }) {
       {/* Main area */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
         {/* Top bar */}
-        <header style={{
+        <header className="ct-header" style={{
           background: 'white',
           borderBottom: '1px solid #e8ecf0',
           padding: '0 28px', height: 58,
@@ -240,6 +243,7 @@ export default function Layout({ children }) {
           boxShadow: '0 1px 6px rgba(0,0,0,0.06)',
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button className="ct-burger" onClick={() => setMenuOpen(true)} aria-label="Abrir menu">☰</button>
             <div style={{ width: 3, height: 18, borderRadius: 2, background: G, marginRight: 4 }} />
             <span style={{ color: '#1e293b', fontSize: 14, fontWeight: 700 }}>
               {leafItems.find(n => n.path !== '/' && isActive(n.path))?.label || 'Dashboard'}
@@ -248,7 +252,7 @@ export default function Layout({ children }) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             {profile && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ color: '#64748b', fontSize: 13 }}>{profile.name}</span>
+                <span className="ct-hide-m" style={{ color: '#64748b', fontSize: 13 }}>{profile.name}</span>
                 <div style={{
                   width: 32, height: 32, borderRadius: 8,
                   background: `linear-gradient(135deg, ${G} 0%, #7a5800 100%)`,
@@ -263,7 +267,7 @@ export default function Layout({ children }) {
         </header>
 
         {/* Page content */}
-        <main style={{ flex: 1, overflowY: 'auto', padding: '28px 28px', background: '#f4f6f9', display: 'flex', flexDirection: 'column' }}>
+        <main className="ct-main" style={{ flex: 1, overflowY: 'auto', padding: '28px 28px', background: '#f4f6f9', display: 'flex', flexDirection: 'column' }}>
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
             {children}
           </div>
