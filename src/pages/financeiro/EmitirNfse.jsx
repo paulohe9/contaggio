@@ -68,7 +68,7 @@ export default function EmitirNfse({ open, titulo, onClose, onEmitida }) {
 
   async function iniciar() {
     setErro(null); setConferencia(null); setResultado(null); setConfirmaProducao(false)
-    setF({ valor: titulo.amount ?? '', competencia: hojeISO(), descricao: '' })
+    setF({ valor: titulo.amount ?? '', competencia: titulo.data_pagamento || hojeISO(), descricao: '' })
     if (!configEmissor()?.token) { setEtapa('config'); return }
     setEtapa('carregando')
     try {

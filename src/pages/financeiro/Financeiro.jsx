@@ -7,6 +7,7 @@ import { Plus, Landmark, PiggyBank, TrendingUp, Pencil, Undo2, Trash2 } from 'lu
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts'
 import { hojeISO, isoDe, addMesesISO, fmtData, fmtBRL, inputBase } from '../../lib/util'
 import EmitirNfse from './EmitirNfse'
+import EmitirLote from './EmitirLote'
 import NotasFiscais from './NotasFiscais'
 import LancamentoLote from './LancamentoLote'
 import { CobrarModal, ReguaConfig } from './Cobranca'
@@ -56,6 +57,7 @@ export default function Financeiro() {
   const [tituloModal, setTituloModal] = useState(null) // { id?, tipo, pago?, form }
   const [baixa, setBaixa] = useState(null)              // { t, data_pagamento, bank_account_id }
   const [nfseTitulo, setNfseTitulo] = useState(null)    // título a receber em emissão de NFS-e
+  const [nfseLote, setNfseLote] = useState(false)        // emissão de NFS-e em lote
   const [notasPorTitulo, setNotasPorTitulo] = useState({})
   const [pendConc, setPendConc] = useState(0)
   const [loteAberto, setLoteAberto] = useState(false)
@@ -743,6 +745,7 @@ export default function Financeiro() {
             </>}
             {tab === 'receber' && <>
               <Btn variant="secondary" onClick={gerarRecorrentes} disabled={saving}>↻ Gerar recorrentes do mês</Btn>
+              <Btn variant="secondary" onClick={() => setNfseLote(true)}>🧾 Emitir NFS-e em lote</Btn>
               <Btn variant="secondary" onClick={() => exportarCSV('receber')}>⬇ Exportar CSV</Btn>
               <Btn variant="secondary" onClick={() => setShowImportModal(true)}>⬆ Importar Asaas</Btn>
               <Btn variant="secondary" onClick={() => setLoteAberto(true)}>📥 Lançar em lote</Btn>
@@ -1209,6 +1212,7 @@ export default function Financeiro() {
       <LancamentoLote open={loteAberto} categorias={CAT_RECEBER} onClose={() => setLoteAberto(false)}
         onLancado={(qtd, total) => { setLoteAberto(false); fetchTudo(); alert(`✅ ${qtd} título(s) lançado(s) no A Receber, somando ${fmtBRL(total)}.`) }} />
 
+      <EmitirLote open={nfseLote} titulos={transacoes} notasPorTitulo={notasPorTitulo} onClose={() => setNfseLote(false)} onEmitida={() => carregarNotas()} />
       <EmitirNfse open={!!nfseTitulo} titulo={nfseTitulo} onClose={() => setNfseTitulo(null)} onEmitida={() => carregarNotas()} />
 
       {/* ─── Modal: baixa ─── */}
