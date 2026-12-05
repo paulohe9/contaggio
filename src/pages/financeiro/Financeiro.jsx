@@ -121,6 +121,54 @@ export default function Financeiro() {
     if (t.due_date && t.due_date < hoje) return 'vencido'
     return 'aberto'
   }
+  // ─── Recorrentes do mês: o que ainda falta lançar (mesma regra da rotina automática) ───
+  function recorrentesFaltando(mes) {
+    const [ano, m] = mes.split('-').map(Number)
+    const ultimoDia = new Date(ano, m, 0).getDate()
+    const ini = `${mes}-01`
+    const fim = `${mes}-${String(ultimoDia).padStart(2, '0')}`
+    const limite = isoDe(new Date(ano, m - 1 - 3, 1)) // recorrente parado há mais de 3 meses não é repetido
+    const grupos = {}
+    for (const t of transacoes) {
+      if (!t.is_recurring) continue
+      const k = `${t.type}|${t.client_id || ''}|${t.description}`
+      ;(grupos[k] = grupos[k] || []).push(t)
+    }
+    const novos = []
+    for (const lista of Object.values(grupos)) {
+      lista.sort((a, b) => (b.due_date || '').localeCompare(a.due_date || ''))
+      const ultimo = lista[0]
+      if (ultimo.status === 'cancelado' || (ultimo.due_date || '') < limite) continue
+      // já existe título (de qualquer situação) com a mesma descrição neste mês?
+      if (transacoes.some(t => t.type === ultimo.type && t.description === ultimo.description && t.due_date >= ini && t.due_date <= fim)) continue
+      if ((ultimo.due_date || '') > fim) continue
+      // valor-base: ignora títulos que ficaram com valor reduzido por pagamento parcial
+      const base = lista.find(t => !/Pagamento parcial/i.test(t.notes || '')) || ultimo
+      const dia = Math.min(Number((ultimo.due_date || '').slice(8, 10)) || 1, ultimoDia)
+      novos.push({
+        type: base.type, description: base.description, amount: base.amount, due_date: `${mes}-${String(dia).padStart(2, '0')}`, status: 'pendente',
+        category: base.category, client_id: base.client_id, notes: base.notes, is_recurring: true, bank_account_id: base.bank_account_id,
+      })
+    }
+    return novos.sort((a, b) => a.due_date.localeCompare(b.due_date))
+  }
+  const recFaltando = recorrentesFaltando(mesAtual)
+
+  async function gerarRecorrentes() {
+    const mes = mesAtual
+    const novos = recorrentesFaltando(mes)
+    const rot = `${mes.slice(5)}/${mes.slice(0, 4)}`
+    if (!novos.length) { alert(`Todos os recorrentes de ${rot} já estão lançados.`); return }
+    const soma = novos.reduce((s, n) => s + Number(n.amount || 0), 0)
+    const linhas = novos.map(n => `• ${clientes.find(c => c.id === n.client_id)?.razao_social || n.description} — ${fmtBRL(Number(n.amount))} (vence ${fmtData(n.due_date)})`).join('\n')
+    if (!confirm(`Lançar ${novos.length} título(s) recorrente(s) de ${rot}, total ${fmtBRL(soma)}?\n\n${linhas}`)) return
+    setSaving(true)
+    const { error } = await supabase.from('financial_transactions').insert(novos)
+    setSaving(false)
+    if (error) { alert('Erro ao lançar: ' + error.message); return }
+    fetchTudo()
+  }
+
   const diasEntre = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000)
 
   function intervaloPeriodo(f) {
@@ -694,6 +742,7 @@ export default function Financeiro() {
               <Btn onClick={() => novoTitulo('receber')}><Plus size={14} /> A Receber</Btn>
             </>}
             {tab === 'receber' && <>
+              <Btn variant="secondary" onClick={gerarRecorrentes} disabled={saving}>↻ Gerar recorrentes do mês</Btn>
               <Btn variant="secondary" onClick={() => exportarCSV('receber')}>⬇ Exportar CSV</Btn>
               <Btn variant="secondary" onClick={() => setShowImportModal(true)}>⬆ Importar Asaas</Btn>
               <Btn variant="secondary" onClick={() => setLoteAberto(true)}>📥 Lançar em lote</Btn>
@@ -702,6 +751,7 @@ export default function Financeiro() {
               <Btn onClick={() => novoTitulo('receber')}><Plus size={14} /> Novo título a receber</Btn>
             </>}
             {tab === 'pagar' && <>
+              <Btn variant="secondary" onClick={gerarRecorrentes} disabled={saving}>↻ Gerar recorrentes do mês</Btn>
               <Btn variant="secondary" onClick={() => exportarCSV('pagar')}>⬇ Exportar CSV</Btn>
               <Btn onClick={() => novoTitulo('pagar')}><Plus size={14} /> Nova conta a pagar</Btn>
             </>}
@@ -717,6 +767,12 @@ export default function Financeiro() {
       {/* ─── VISÃO GERAL ─── */}
       {tab === 'visao_geral' && (
         <div>
+          {recFaltando.length > 0 && (
+            <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 12, padding: '10px 14px', marginBottom: 14, display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', fontSize: 13, color: '#92400e' }}>
+              <span style={{ flex: 1, minWidth: 200 }}>⚠️ <strong>{recFaltando.length}</strong> título(s) recorrente(s) de {mesAtual.slice(5)}/{mesAtual.slice(0, 4)} ainda não foram lançados.</span>
+              <Btn size="sm" onClick={gerarRecorrentes} disabled={saving}>↻ Lançar agora</Btn>
+            </div>
+          )}
           <div style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: 16, padding: '14px 18px', marginBottom: 14, display: 'flex', flexWrap: 'wrap', gap: '10px 26px', alignItems: 'center' }}>
             <div>
               <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em' }}>🏦 Saldo em conta</div>
