@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { ArrowLeft, Plus, X } from 'lucide-react'
 import { Btn, Input, Select } from '../../components/ui'
+import { useAuth } from '../../contexts/AuthContext'
 
 const emptyPortal = { portal_name: '', login: '', senha: '', link: '' }
 const emptyForm = {
@@ -24,6 +25,8 @@ export default function ClienteForm() {
   const { id } = useParams()
   const navigate = useNavigate()
   const isEdit = Boolean(id && id !== 'novo')
+  const { profile } = useAuth()
+  const canPortais = profile?.role === 'admin' || profile?.role === 'gerente'
 
   const [form, setForm] = useState(emptyForm)
   const [loading, setLoading] = useState(false)
@@ -36,7 +39,7 @@ export default function ClienteForm() {
   useEffect(() => {
     fetchUsuarios()
     if (isEdit) fetchCliente()
-  }, [id])
+  }, [id, profile?.role])
 
   async function fetchUsuarios() {
     const { data } = await supabase.from('users').select('id, name').order('name')
@@ -51,7 +54,7 @@ export default function ClienteForm() {
     if (data) setForm({
       ...emptyForm,
       ...data,
-      portal_credentials: data.portal_credentials || [],
+      portal_credentials: [],
       setores_responsaveis: data.setores_responsaveis || {},
       honorario_valor: data.honorario_valor || '',
       honorario_dia: data.honorario_dia || '5',
@@ -59,7 +62,24 @@ export default function ClienteForm() {
       data_saida: data.data_saida || '',
       motivo_saida: data.motivo_saida || '',
     })
+    if (data && canPortais) {
+      const { data: portais } = await supabase.from('client_portal_credentials').select('portal_name, login, senha, link').eq('client_id', id).order('created_at')
+      setForm(f => ({ ...f, portal_credentials: portais || [] }))
+    }
     setLoading(false)
+  }
+
+  // Senhas ficam em tabela protegida (só admin/gerente), nunca em clients
+  async function salvarPortais(clientId) {
+    if (!canPortais) return null
+    const { error: delErr } = await supabase.from('client_portal_credentials').delete().eq('client_id', clientId)
+    if (delErr) return delErr
+    const linhas = form.portal_credentials
+      .filter(p => (p.portal_name || p.login || p.senha || p.link))
+      .map(p => ({ client_id: clientId, portal_name: p.portal_name || null, login: p.login || null, senha: p.senha || null, link: p.link || null }))
+    if (!linhas.length) return null
+    const { error } = await supabase.from('client_portal_credentials').insert(linhas)
+    return error || null
   }
 
   function set(field, value) { setForm(f => ({ ...f, [field]: value })) }
@@ -117,7 +137,6 @@ export default function ClienteForm() {
       status: form.status,
       data_saida: form.status !== 'ativo' ? (form.data_saida || null) : null,
       motivo_saida: form.status !== 'ativo' ? (form.motivo_saida || null) : null,
-      portal_credentials: form.portal_credentials,
       setores_responsaveis: form.setores_responsaveis,
       honorario_valor: form.honorario_valor ? Number(form.honorario_valor) : null,
       honorario_dia: form.honorario_dia ? Number(form.honorario_dia) : 5,
@@ -127,9 +146,13 @@ export default function ClienteForm() {
     if (isEdit) {
       const { error } = await supabase.from('clients').update(payload).eq('id', id)
       if (error) { alert('Erro ao salvar cliente: ' + error.message); setSaving(false); return }
+      const perr = await salvarPortais(id)
+      if (perr) alert('Cliente salvo, mas houve erro ao salvar as senhas dos portais: ' + perr.message)
     } else {
-      const { error } = await supabase.from('clients').insert(payload)
+      const { data: novo, error } = await supabase.from('clients').insert(payload).select('id').single()
       if (error) { alert('Erro ao cadastrar cliente: ' + error.message); setSaving(false); return }
+      const perr = await salvarPortais(novo.id)
+      if (perr) alert('Cliente cadastrado, mas houve erro ao salvar as senhas dos portais: ' + perr.message)
     }
 
     setSaving(false)
@@ -266,7 +289,7 @@ export default function ClienteForm() {
         </Section>
 
         {/* Portais */}
-        <Section title="Senhas de Portais">
+        {canPortais && <Section title="Senhas de Portais">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {form.portal_credentials.map((p, i) => (
               <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr auto', gap: 10, padding: '14px 16px', background: '#f8fafc', borderRadius: 12, border: '1px solid #e2e8f0', alignItems: 'end' }}>
@@ -285,7 +308,7 @@ export default function ClienteForm() {
               <Plus size={14} /> Adicionar portal
             </button>
           </div>
-        </Section>
+        </Section>}
 
         {/* Botões */}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 4 }}>

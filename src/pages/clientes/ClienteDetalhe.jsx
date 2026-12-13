@@ -24,6 +24,7 @@ export default function ClienteDetalhe() {
   const [loading, setLoading] = useState(true)
   const [tab, setTab] = useState('info')
   const [senhas, setSenhas] = useState({})
+  const [portais, setPortais] = useState([])
   const [novaObs, setNovaObs] = useState('')
   const [showContatoModal, setShowContatoModal] = useState(false)
   const [showSolicModal, setShowSolicModal] = useState(false)
@@ -33,10 +34,14 @@ export default function ClienteDetalhe() {
 
   const canEdit = profile?.role === 'admin' || profile?.role === 'gerente'
 
-  useEffect(() => { fetchTudo() }, [id])
+  useEffect(() => { fetchTudo() }, [id, profile?.role])
 
   async function fetchTudo() {
     setLoading(true)
+    if (canEdit) {
+      const { data: pt } = await supabase.from('client_portal_credentials').select('*').eq('client_id', id).order('created_at')
+      setPortais(pt || [])
+    }
     const [cRes, obsRes, obRes, contRes, solRes] = await Promise.all([
       supabase.from('clients').select('*').eq('id', id).single(),
       supabase.from('client_observations').select('*').eq('client_id', id).order('created_at', { ascending: false }),
@@ -166,9 +171,9 @@ export default function ClienteDetalhe() {
       {/* Portais */}
       {tab === 'portais' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {(!cliente.portal_credentials || cliente.portal_credentials.length === 0) ? (
+          {(portais.length === 0) ? (
             <div style={{ background: 'white', borderRadius: 16, border: '1px solid #e2e8f0', padding: 48, textAlign: 'center', color: '#94a3b8' }}>Nenhum portal cadastrado.</div>
-          ) : cliente.portal_credentials.map((p, i) => (
+          ) : portais.map((p, i) => (
             <div key={i} style={{ background: 'white', borderRadius: 16, border: '1px solid #e2e8f0', padding: 20 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
                 <div style={{ fontWeight: 700, color: '#1e293b', fontSize: 15 }}>🔗 {p.portal_name || `Portal ${i + 1}`}</div>
