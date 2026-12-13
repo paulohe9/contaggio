@@ -278,8 +278,13 @@ export default function Obrigacoes() {
       if (error) {
         setAnexos(prev => prev.map(a => a.name === f.name && a.uploading ? { ...a, uploading: false, error: error.message } : a))
       } else {
-        const { data: urlData } = supabase.storage.from('obligation-files').getPublicUrl(path)
-        setAnexos(prev => prev.map(a => a.name === f.name && a.uploading ? { ...a, uploading: false, url: urlData.publicUrl } : a))
+        // Bucket privado: link assinado válido por 30 dias
+        const { data: urlData, error: urlErr } = await supabase.storage.from('obligation-files').createSignedUrl(path, 60 * 60 * 24 * 30)
+        if (urlErr || !urlData?.signedUrl) {
+          setAnexos(prev => prev.map(a => a.name === f.name && a.uploading ? { ...a, uploading: false, error: urlErr?.message || 'Falha ao gerar link' } : a))
+        } else {
+          setAnexos(prev => prev.map(a => a.name === f.name && a.uploading ? { ...a, uploading: false, url: urlData.signedUrl } : a))
+        }
       }
     }
   }
