@@ -117,20 +117,21 @@ function Calendario({ eventos }) {
 function useNoticias() {
   const [n, setN] = useState(null)
   useEffect(() => {
-    supabase.functions.invoke('noticias').then(({ data, error }) => setN(error || !data || !data.ok ? [] : data.itens))
+    supabase.from('noticias').select('id,titulo,resumo,corpo,link,fonte,tag,origem,fixada,publicada_em').eq('status', 'aprovada').order('fixada', { ascending: false }).order('publicada_em', { ascending: false }).limit(40).then(({ data, error }) => setN(error ? [] : (data || []).map((x) => ({ ...x, data: x.publicada_em }))))
   }, [])
   return n
 }
 
 function NoticiaItem({ n }) {
   return (
-    <a href={n.link} target="_blank" rel="noopener noreferrer" style={{ display: 'block', textDecoration: 'none', padding: '12px 0', borderBottom: '1px solid #f1f5f9' }}>
+    <a href={n.link || undefined} target="_blank" rel="noopener noreferrer" style={{ display: 'block', textDecoration: 'none', padding: '12px 10px', borderBottom: '1px solid #f1f5f9', background: n.origem === 'aggio' ? '#fffbeb' : 'transparent', borderRadius: n.origem === 'aggio' ? 10 : 0, cursor: n.link ? 'pointer' : 'default' }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
-        <span style={{ background: n.tag === 'Reforma Tributária' ? '#ede9fe' : '#e0f2fe', color: n.tag === 'Reforma Tributária' ? '#6d28d9' : '#0369a1', fontSize: 10, fontWeight: 700, borderRadius: 999, padding: '2px 8px' }}>{n.tag}</span>
+        <span style={{ background: n.origem === 'aggio' ? '#fef3c7' : n.tag === 'Reforma Tributária' ? '#ede9fe' : '#e0f2fe', color: n.origem === 'aggio' ? '#92400e' : n.tag === 'Reforma Tributária' ? '#6d28d9' : '#0369a1', fontSize: 10, fontWeight: 700, borderRadius: 999, padding: '2px 8px' }}>{n.origem === 'aggio' ? 'Aggio avisa' : n.tag}</span>{n.fixada && <span style={{ fontSize: 11 }}>📌</span>}
         <span style={{ fontSize: 11, color: '#94a3b8' }}>{dataBR(n.data)} · {n.fonte}</span>
       </div>
       <div style={{ fontSize: 14, fontWeight: 700, color: '#1e293b', lineHeight: 1.35 }}>{n.titulo}</div>
       {n.resumo && <div style={{ fontSize: 12, color: '#64748b', marginTop: 3, lineHeight: 1.4 }}>{n.resumo}</div>}
+{n.origem === 'aggio' && n.corpo && <div style={{ fontSize: 13, color: '#334155', marginTop: 6, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{n.corpo}</div>}
     </a>
   )
 }
@@ -138,19 +139,72 @@ function NoticiaItem({ n }) {
 function Noticias() {
   const lista = useNoticias()
   const [filtro, setFiltro] = useState('Todas')
-  const vis = (lista || []).filter((n) => filtro === 'Todas' || n.tag === filtro)
+  const vis = (lista || []).filter((n) => filtro === 'Todas' || (filtro === 'Aggio avisa' ? n.origem === 'aggio' : n.tag === filtro))
   return (
     <div>
       <h1 style={S.h1}>Notícias</h1>
-      <div style={S.sub}>Novidades oficiais da Receita Federal e da Reforma Tributária, selecionadas para a sua empresa.</div>
+      <div style={S.sub}>Avisos da Aggio e novidades oficiais da Receita Federal e da Reforma Tributária, selecionadas para a sua empresa.</div>
       <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
-        {['Todas', 'Receita', 'Reforma Tributária'].map((f) => (
+        {['Todas', 'Aggio avisa', 'Receita', 'Reforma Tributária'].map((f) => (
           <button key={f} onClick={() => setFiltro(f)} style={{ ...S.btn2, background: filtro === f ? '#eef2ff' : 'white', borderColor: filtro === f ? '#6366f1' : '#cbd5e1', color: filtro === f ? '#4338ca' : '#334155' }}>{f}</button>
         ))}
       </div>
       <div style={S.card}>
-        {lista === null ? <div style={S.vazio}>Carregando…</div> : vis.length === 0 ? <div style={S.vazio}>Não foi possível carregar as notícias agora.</div> : vis.map((n) => <NoticiaItem key={n.link} n={n} />)}
+        {lista === null ? <div style={S.vazio}>Carregando…</div> : vis.length === 0 ? <div style={S.vazio}>Nenhuma notícia publicada ainda.</div> : vis.map((n) => <NoticiaItem key={n.id} n={n} />)}
       </div>
+    </div>
+  )
+}
+
+/* ---------- Faturamento e limite do Simples (a partir do extrato do PGDAS-D) ---------- */
+const LIMITE_SN = 4800000
+const SUBLIMITE_SN = 3600000
+
+function PainelSimples() {
+  const [ex, setEx] = useState(undefined)
+  useEffect(() => {
+    supabase.from('simples_extratos').select('competencia,anexo,rpa,rbt12,meses').order('competencia', { ascending: false }).limit(1)
+      .then(({ data }) => setEx((data && data[0]) || null))
+  }, [])
+  if (!ex) return null
+  const y = Number(String(ex.competencia).slice(0, 4))
+  const m = Number(String(ex.competencia).slice(5, 7))
+  const serie = []
+  for (let i = 11; i >= 0; i--) {
+    const d = new Date(y, m - 1 - i, 1)
+    const k = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
+    serie.push({ k, mes: MESES[d.getMonth()].slice(0, 3), v: Number((ex.meses || {})[k] || 0) })
+  }
+  const max = Math.max(1, ...serie.map((s) => s.v))
+  const rbt = Number(ex.rbt12 || 0)
+  const pct = (rbt / LIMITE_SN) * 100
+  const cor = pct >= 90 ? '#dc2626' : pct >= 75 ? '#d97706' : '#16a34a'
+  const falta = Math.max(0, LIMITE_SN - rbt)
+  return (
+    <div style={{ ...S.card, marginTop: 16 }}>
+      <h2 style={S.h2}>Faturamento e limite do Simples Nacional</h2>
+      <div style={{ fontSize: 12, color: '#64748b', marginBottom: 12 }}>Com base no extrato do PGDAS-D de {MESES[m - 1]}/{y} (Anexo {ex.anexo || '—'}).</div>
+      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 130, marginBottom: 6 }}>
+        {serie.map((s) => (
+          <div key={s.k} title={s.mes + ': ' + brl(s.v)} style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', height: '100%' }}>
+            <div style={{ height: Math.max(2, (s.v / max) * 100) + '%', background: s.k === y + '-' + String(m).padStart(2, '0') ? '#4f46e5' : '#a5b4fc', borderRadius: '4px 4px 0 0' }} />
+          </div>
+        ))}
+      </div>
+      <div style={{ display: 'flex', gap: 6, marginBottom: 16 }}>
+        {serie.map((s) => <div key={s.k} style={{ flex: 1, textAlign: 'center', fontSize: 10, color: '#94a3b8' }}>{s.mes}</div>)}
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 13, marginBottom: 6, flexWrap: 'wrap' }}>
+        <span style={{ color: '#1e293b' }}>Faturamento dos últimos 12 meses: <b>{brl(rbt)}</b></span>
+        <span style={{ color: cor, fontWeight: 700 }}>{pct.toFixed(1).replace('.', ',')}% do limite de {brl(LIMITE_SN)}</span>
+      </div>
+      <div style={{ position: 'relative', height: 12, background: '#f1f5f9', borderRadius: 6, overflow: 'hidden' }}>
+        <div style={{ width: Math.min(100, pct) + '%', height: '100%', background: cor }} />
+        <div style={{ position: 'absolute', left: (SUBLIMITE_SN / LIMITE_SN) * 100 + '%', top: 0, bottom: 0, width: 2, background: '#475569' }} title="Sublimite estadual" />
+      </div>
+      <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>A marca escura é o sublimite de {brl(SUBLIMITE_SN)} (ICMS e ISS). Ainda cabem {brl(falta)} até o limite.</div>
+      {pct >= 90 && <div style={{ ...S.erro, marginTop: 12, marginBottom: 0 }}>Atenção: sua empresa está muito perto do limite do Simples Nacional. Fale com o escritório para planejar os próximos meses.</div>}
+      {pct < 90 && rbt > SUBLIMITE_SN && <div style={{ background: '#fffbeb', border: '1px solid #fde68a', color: '#92400e', borderRadius: 10, padding: '10px 14px', fontSize: 13, marginTop: 12 }}>Você passou do sublimite estadual: ICMS e ISS passam a ser recolhidos fora do DAS. Converse com o escritório.</div>}
     </div>
   )
 }
@@ -163,15 +217,16 @@ function Inicio({ cliente }) {
   useEffect(() => {
     (async () => {
       const ini = hoje().slice(0, 8) + '01'
-      const [a, b, c, e, f] = await Promise.all([
+      const [a, b, c, e, f, g] = await Promise.all([
         supabase.from('document_requests').select('id,titulo,prazo,status').in('status', ['pendente', 'recusado']),
         supabase.from('client_requests').select('id', { count: 'exact', head: true }).in('status', ['aberta', 'em_andamento']),
         supabase.rpc('cliente_obrigacoes'),
         supabase.rpc('cliente_certidoes'),
         supabase.from('nfse_notas').select('valor,status,competencia').gte('competencia', ini),
+supabase.from('obligation_client_marks').select('obligation_id,status'),
       ])
       const eventos = []
-      ;(c.data || []).forEach((o) => { if (o.due_date) eventos.push({ data: String(o.due_date).slice(0, 10), tipo: 'obrigacao', titulo: o.title, feito: feito(o.status) }) })
+      ;(c.data || []).forEach((o) => { if (o.due_date) eventos.push({ data: String(o.due_date).slice(0, 10), tipo: 'obrigacao', titulo: o.title, feito: feito(o.status) || (g.data || []).some((mk) => mk.obligation_id === o.id && mk.status === 'paga') }) })
       ;(a.data || []).forEach((x) => { if (x.prazo) eventos.push({ data: String(x.prazo).slice(0, 10), tipo: 'documento', titulo: 'Enviar: ' + x.titulo, feito: false }) })
       ;(e.data || []).forEach((x) => { if (x.validade) eventos.push({ data: String(x.validade).slice(0, 10), tipo: 'certidao', titulo: 'Vence a certidão ' + x.ambito, feito: false }) })
       const notas = (f.data || []).filter((n) => n.status === 'autorizada')
@@ -256,7 +311,8 @@ function Inicio({ cliente }) {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16, alignItems: 'start', marginTop: 16 }}>
+      <PainelSimples />
+<div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16, alignItems: 'start', marginTop: 16 }}>
         <div style={{ ...S.card, marginBottom: 0 }}>
           <h2 style={S.h2}>Situação das certidões</h2>
           {d.certidoes.length === 0 ? <div style={S.vazio}>Nenhuma certidão cadastrada.</div> : d.certidoes.map((c) => {
@@ -270,8 +326,8 @@ function Inicio({ cliente }) {
           })}
         </div>
         <div style={{ ...S.card, marginBottom: 0 }}>
-          <h2 style={{ ...S.h2, display: 'flex', alignItems: 'center', gap: 6 }}><Bell size={16} /> Notícias da Receita</h2>
-          {noticias === null ? <div style={S.vazio}>Carregando…</div> : noticias.length === 0 ? <div style={S.vazio}>Notícias indisponíveis no momento.</div> : noticias.slice(0, 4).map((n) => <NoticiaItem key={n.link} n={n} />)}
+          <h2 style={{ ...S.h2, display: 'flex', alignItems: 'center', gap: 6 }}><Bell size={16} /> Notícias e avisos</h2>
+          {noticias === null ? <div style={S.vazio}>Carregando…</div> : noticias.length === 0 ? <div style={S.vazio}>Nenhuma notícia publicada ainda.</div> : noticias.slice(0, 4).map((n) => <NoticiaItem key={n.id} n={n} />)}
           <NavLink to="/noticias" style={{ display: 'inline-block', marginTop: 10, fontSize: 13, fontWeight: 700, color: '#4f46e5', textDecoration: 'none' }}>Ver todas as notícias →</NavLink>
         </div>
       </div>
@@ -379,16 +435,24 @@ function Arquivos() {
   const [obrig, setObrig] = useState(null)
   const [cert, setCert] = useState([])
   const [abertos, setAbertos] = useState({})
+const [marcas, setMarcas] = useState({})
 
   useEffect(() => {
     (async () => {
-      const [a, b] = await Promise.all([supabase.rpc('cliente_obrigacoes'), supabase.rpc('cliente_certidoes')])
+      const [a, b, mk] = await Promise.all([supabase.rpc('cliente_obrigacoes'), supabase.rpc('cliente_certidoes'), supabase.from('obligation_client_marks').select('obligation_id,status')])
       setObrig(a.data || [])
       setCert(b.data || [])
+setMarcas(Object.fromEntries((mk.data || []).map((x) => [x.obligation_id, x.status])))
     })()
   }, [])
 
-  async function alternar(o) {
+  async function marcar(o, status) {
+const { error } = await supabase.rpc('cliente_marcar_guia', { p_obligation: o.id, p_status: status })
+if (error) alert(error.message)
+else setMarcas((s) => ({ ...s, [o.id]: status }))
+}
+
+async function alternar(o) {
     if (abertos[o.id]) { setAbertos((s) => { const n = { ...s }; delete n[o.id]; return n }); return }
     const { data } = await supabase.storage.from('obligation-files').list('obrigacoes/' + o.id)
     setAbertos((s) => ({ ...s, [o.id]: (data || []).filter((x) => x.name && x.id) }))
@@ -405,7 +469,13 @@ function Arquivos() {
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
               <div>
                 <div style={{ fontSize: 14, color: '#1e293b', fontWeight: 600 }}>{o.title}</div>
-                <div style={{ fontSize: 12, color: '#64748b' }}>Vencimento {dataBR(o.due_date)}</div>
+                <div style={{ fontSize: 12, color: '#64748b' }}>Vencimento {dataBR(o.due_date)}{marcas[o.id] ? ' · ' + (marcas[o.id] === 'paga' ? '✅ você marcou como paga' : '👀 você marcou como ciente') : ''}</div>
+{marcas[o.id] !== 'paga' && (
+<div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+{marcas[o.id] !== 'ciente' && <button style={S.btn2} onClick={() => marcar(o, 'ciente')}>Estou ciente</button>}
+<button style={S.btn2} onClick={() => marcar(o, 'paga')}>Já paguei</button>
+</div>
+)}
               </div>
               <button style={S.btn2} onClick={() => alternar(o)}><FolderOpen size={14} /> {abertos[o.id] ? 'Ocultar' : 'Ver arquivos'}</button>
             </div>
