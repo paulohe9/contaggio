@@ -4,6 +4,7 @@ import { format, parseISO, addMonths, setDate } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
 import { PageHeader, Btn, Badge, Modal, Input, Select, Textarea, StatCard, TabBar } from '../../components/ui'
 import { Plus, Settings, Zap, Mail, History, Paperclip, X, FileText, Upload } from 'lucide-react'
+import { ehDasSimples, competenciaDaObrigacao, buscarExtrato, lerExtrato, salvarExtrato } from '../../lib/pgdas'
 
 const statusCor = { pendente: 'yellow', em_andamento: 'blue', concluida: 'green', atrasada: 'red', cancelada: 'slate' }
 const tribLabel = { simples_nacional_comercio: 'SN Comércio', simples_nacional_servico: 'SN Serviço', lucro_presumido: 'Lucro Presumido', lucro_real: 'Lucro Real', mei: 'MEI', todos: 'Todos os regimes' }
@@ -41,6 +42,7 @@ export default function Obrigacoes() {
   const [anexos, setAnexos] = useState([]) // { file, name, size, uploading, url, error }
   const anexosRef = useRef(null)
   const [saving, setSaving] = useState(false)
+  const [extratoGate, setExtratoGate] = useState(null) // { o, ym, cli, depois, erro, lendo }
   const [gerarTrib, setGerarTrib] = useState('simples_nacional_comercio')
   const [gerarCliente, setGerarCliente] = useState('')
   const [gerarCompetencia, setGerarCompetencia] = useState(new Date().toISOString().slice(0, 7))
@@ -52,9 +54,9 @@ export default function Obrigacoes() {
   async function fetchTudo() {
     setLoading(true)
     const [oRes, tRes, cRes, uRes] = await Promise.all([
-      supabase.from('obligations').select('*, clients(razao_social, tributacao), users!obligations_responsible_user_id_fkey(name)').order('due_date'),
+      supabase.from('obligations').select('*, clients(razao_social, tributacao, cnpj), users!obligations_responsible_user_id_fkey(name)').order('due_date'),
       supabase.from('obligation_templates').select('*').order('tributacao, name'),
-      supabase.from('clients').select('id, razao_social, tributacao, setores_responsaveis').eq('status', 'ativo').order('razao_social'),
+      supabase.from('clients').select('id, razao_social, tributacao, setores_responsaveis, cnpj').eq('status', 'ativo').order('razao_social'),
       supabase.from('users').select('id, name').order('name'),
     ])
     setObrigacoes(oRes.data || [])
@@ -209,7 +211,36 @@ export default function Obrigacoes() {
     }
   }
 
+  async function processarExtrato(file) {
+    if (!file) return
+    const g = extratoGate
+    setExtratoGate(x => ({ ...x, lendo: true, erro: '' }))
+    try {
+      const { parsed, rbt12 } = await lerExtrato(file, { cnpjCliente: g.cli.cnpj, ymEsperado: g.ym })
+      const { data: u } = await supabase.auth.getUser()
+      await salvarExtrato(supabase, { clientId: g.o.client_id, file, parsed, rbt12, userId: u?.user?.id })
+      setExtratoGate(null)
+      if (g.depois === 'concluir') await alterarStatus(g.o.id, 'concluida')
+      else await abrirEmailModalReal(g.o)
+    } catch (e) {
+      setExtratoGate(x => (x ? { ...x, lendo: false, erro: e.message || 'Falha ao ler o extrato' } : x))
+    }
+  }
+
+  // DAS do Simples só segue (e-mail ao cliente ou conclusão) depois que o extrato do PGDAS-D da competência estiver anexado.
   async function abrirEmailModal(o) {
+    const cli = clientes.find(c => c.id === o.client_id) || o.clients
+    if (cli && ehDasSimples(o, cli)) {
+      const ym = competenciaDaObrigacao(o)
+      if (ym && !(await buscarExtrato(supabase, o.client_id, ym))) {
+        setExtratoGate({ o, ym, cli, depois: 'email', erro: '', lendo: false })
+        return
+      }
+    }
+    return abrirEmailModalReal(o)
+  }
+
+  async function abrirEmailModalReal(o) {
     setEmailTarget(o)
     // Busca e-mail do cliente e template do modelo (se houver)
     const [cliRes, tplRes] = await Promise.all([
@@ -329,6 +360,17 @@ export default function Obrigacoes() {
   }
 
   async function alterarStatus(id, status) {
+    if (status === 'concluida') {
+      const ob0 = obrigacoes.find(o => o.id === id)
+      const cli0 = ob0 && (clientes.find(c => c.id === ob0.client_id) || ob0.clients)
+      if (ob0 && cli0 && ehDasSimples(ob0, cli0)) {
+        const ym0 = competenciaDaObrigacao(ob0)
+        if (ym0 && !(await buscarExtrato(supabase, ob0.client_id, ym0))) {
+          setExtratoGate({ o: ob0, ym: ym0, cli: cli0, depois: 'concluir', erro: '', lendo: false })
+          return
+        }
+      }
+    }
     await supabase.from('obligations').update({ status, updated_at: new Date().toISOString() }).eq('id', id)
     setObrigacoes(os => os.map(o => o.id === id ? { ...o, status } : o))
     // Se concluída e marcada para enviar ao cliente → abre modal de e-mail automaticamente
@@ -785,6 +827,23 @@ export default function Obrigacoes() {
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
           <Btn variant="secondary" onClick={() => setShowHistoricoModal(false)}>Fechar</Btn>
         </div>
+      </Modal>
+
+      {/* Modal: extrato do PGDAS-D obrigatório para DAS do Simples */}
+      <Modal open={!!extratoGate} onClose={() => setExtratoGate(null)} title="Extrato do PGDAS-D obrigatório" size="lg">
+        {extratoGate && (
+          <div>
+            <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 10, padding: '12px 14px', fontSize: 13, color: '#92400e', marginBottom: 14, lineHeight: 1.5 }}>
+              Para liberar o DAS de <strong>{extratoGate.cli?.razao_social}</strong> (competência {extratoGate.ym.slice(5)}/{extratoGate.ym.slice(0, 4)}), anexe o <strong>Extrato da Declaração do PGDAS-D</strong> em PDF dessa competência. Dele o sistema tira o faturamento mês a mês, o RBT12 e os alertas de limite do Simples que o cliente vê no portal.
+            </div>
+            <input type="file" accept="application/pdf" disabled={extratoGate.lendo} onChange={e => { processarExtrato(e.target.files[0]); e.target.value = '' }} />
+            {extratoGate.lendo && <div style={{ marginTop: 12, fontSize: 13, color: '#0369a1' }}>Lendo o PDF...</div>}
+            {extratoGate.erro && <div style={{ marginTop: 12, background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', borderRadius: 10, padding: '10px 14px', fontSize: 13 }}>{extratoGate.erro}</div>}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
+              <Btn variant="secondary" onClick={() => setExtratoGate(null)}>Cancelar</Btn>
+            </div>
+          </div>
+        )}
       </Modal>
 
       {/* Modal Gerar Obrigações */}
