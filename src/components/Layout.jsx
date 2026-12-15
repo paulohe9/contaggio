@@ -59,6 +59,7 @@ export default function Layout({ children }) {
 
   const allNavItems = [
     ...navItems,
+...(['admin', 'gerente'].includes(profile?.role) ? [{ path: '/noticias-admin', label: 'Notícias do portal', icon: Briefcase }] : []),
     ...(profile?.role === 'admin' ? [{ path: '/usuarios', label: 'Usuários', icon: UserCog }] : [])
   ]
 
