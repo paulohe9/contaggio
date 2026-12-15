@@ -5,8 +5,8 @@ import { useAuth } from '../contexts/AuthContext'
 import { PageHeader, Btn, Badge, Modal, Input, Select, StatCard } from '../components/ui'
 import { Plus } from 'lucide-react'
 
-const roleCor = { admin: 'red', gerente: 'blue', user: 'slate' }
-const roleLabel = { admin: 'Administrador', gerente: 'Gerente', user: 'Usuário' }
+const roleCor = { admin: 'red', gerente: 'blue', user: 'slate', cliente: 'green' }
+const roleLabel = { admin: 'Administrador', gerente: 'Gerente', user: 'Usuário', cliente: 'Cliente (portal)' }
 const roleDesc = {
   admin: 'Acesso total ao sistema, incluindo criação de usuários e exclusão',
   gerente: 'Pode criar, editar e inativar registros, mas não excluir',
@@ -21,7 +21,8 @@ export default function Usuarios() {
   const [showModal, setShowModal] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'user' })
+  const [clientes, setClientes] = useState([])
+  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'user', client_id: '' })
 
   useEffect(() => {
     if (profile && profile.role !== 'admin') navigate('/')
@@ -33,20 +34,24 @@ export default function Usuarios() {
     setLoading(true)
     const { data } = await supabase.from('users').select('*').order('name')
     setUsuarios(data || [])
+    const { data: cl } = await supabase.from('clients').select('id, razao_social').eq('status', 'ativo').order('razao_social')
+    setClientes(cl || [])
     setLoading(false)
   }
 
   async function criarUsuario(e) {
-    e.preventDefault(); setSaving(true); setError('')
+    e.preventDefault(); setError('')
+    if (form.role === 'cliente' && !form.client_id) { setError('Escolha a empresa do cliente'); return }
+    setSaving(true)
     try {
       const { data, error } = await supabase.functions.invoke('create-user', {
-        body: { name: form.name, email: form.email, password: form.password, role: form.role },
+        body: { name: form.name, email: form.email, password: form.password, role: form.role, client_id: form.role === 'cliente' ? form.client_id : undefined },
       })
       if (error) throw new Error(error.message)
       if (!data?.ok) throw new Error(data?.error || 'Erro ao criar usuário')
 
       setSaving(false); setShowModal(false)
-      setForm({ name: '', email: '', password: '', role: 'user' })
+      setForm({ name: '', email: '', password: '', role: 'user', client_id: '' })
       fetchUsuarios()
     } catch (err) {
       setError(err.message || 'Erro ao criar usuário')
@@ -126,7 +131,9 @@ export default function Usuarios() {
                 <td style={{ padding: '14px 18px', color: '#64748b', fontSize: 12, fontFamily: 'monospace' }}>{u.email}</td>
                 <td style={{ padding: '14px 18px' }}><Badge color={roleCor[u.role]}>{roleLabel[u.role]}</Badge></td>
                 <td style={{ padding: '14px 18px' }}>
-                  {u.id !== profile?.id ? (
+                  {u.role === 'cliente' ? (
+<span style={{ fontSize: 11, color: '#94a3b8' }}>Acesso de cliente</span>
+) : u.id !== profile?.id ? (
                     <select value={u.role} onChange={e => alterarRole(u.id, e.target.value)}
                       style={{ fontSize: 12, border: '1px solid #e2e8f0', borderRadius: 8, padding: '6px 10px', cursor: 'pointer', background: 'white', color: '#374151' }}>
                       <option value="user">Usuário</option>
@@ -152,7 +159,14 @@ export default function Usuarios() {
             <option value="user">Usuário — somente leitura e tarefas básicas</option>
             <option value="gerente">Gerente — criar, editar e inativar (sem excluir)</option>
             <option value="admin">Administrador — acesso total</option>
+<option value="cliente">Cliente — acessa só o portal da própria empresa</option>
           </Select>
+{form.role === 'cliente' && (
+<Select label="Empresa do cliente *" value={form.client_id} onChange={e => setForm(f => ({ ...f, client_id: e.target.value }))}>
+<option value="">Selecione a empresa…</option>
+{clientes.map(cl => <option key={cl.id} value={cl.id}>{cl.razao_social}</option>)}
+</Select>
+)}
           {error && (
             <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 10, padding: '10px 14px', fontSize: 13, color: '#dc2626', marginBottom: 12 }}>
               {error}
