@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
 import Layout from './components/Layout'
@@ -20,15 +21,35 @@ import PortalCliente from './pages/PortalCliente'
 import AberturaPublica from './pages/AberturaPublica'
 import Comissionadores from './pages/comercial/Comissionadores'
 import DocumentoComercial from './pages/comercial/DocumentoComercial'
+import ClienteApp from './pages/cliente/ClienteApp'
 
-function PrivateRoute({ children }) {
-  const { user, loading } = useAuth()
-  if (loading) return (
+function Carregando() {
+  const { signOut } = useAuth()
+  const [demora, setDemora] = useState(false)
+  useEffect(() => { const x = setTimeout(() => setDemora(true), 8000); return () => clearTimeout(x) }, [])
+  return (
     <div className="min-h-screen flex items-center justify-center bg-slate-100">
-      <div className="text-slate-500">Carregando...</div>
+      <div className="text-slate-500 text-center">
+        Carregando...
+        {demora && <div style={{ marginTop: 12 }}><button onClick={signOut} style={{ border: '1px solid #cbd5e1', borderRadius: 8, padding: '6px 12px', background: 'white' }}>Sair e tentar de novo</button></div>}
+      </div>
     </div>
   )
-  return user ? children : <Navigate to="/login" replace />
+}
+
+// Exige login. Com apenasEquipe, o cliente do portal é levado de volta para a página dele.
+function PrivateRoute({ children, apenasEquipe }) {
+  const { user, profile, loading } = useAuth()
+  if (loading || (user && !profile)) return <Carregando />
+  if (!user) return <Navigate to="/login" replace />
+  if (apenasEquipe && profile?.role === 'cliente') return <Navigate to="/" replace />
+  return children
+}
+
+// Depois do login: cliente vê o portal dele; equipe vê o sistema completo.
+function AreaLogada({ children }) {
+  const { profile } = useAuth()
+  return profile?.role === 'cliente' ? <ClienteApp /> : children
 }
 
 function AppRoutes() {
@@ -39,10 +60,10 @@ function AppRoutes() {
       <Route path="/portal/:token" element={<PortalCliente />} />
       <Route path="/abertura" element={<AberturaPublica />} />
       <Route path="/abertura/:token" element={<AberturaPublica />} />
-      <Route path="/comercial/documento/:id" element={<PrivateRoute><DocumentoComercial /></PrivateRoute>} />
-      <Route path="/clientes/:id/contrato" element={<PrivateRoute><ContratoCliente /></PrivateRoute>} />
+      <Route path="/comercial/documento/:id" element={<PrivateRoute apenasEquipe><DocumentoComercial /></PrivateRoute>} />
+      <Route path="/clientes/:id/contrato" element={<PrivateRoute apenasEquipe><ContratoCliente /></PrivateRoute>} />
       <Route path="/*" element={
-        <PrivateRoute>
+        <PrivateRoute><AreaLogada>
           <Layout>
             <Routes>
               <Route path="/" element={<Dashboard />} />
@@ -62,7 +83,7 @@ function AppRoutes() {
               <Route path="/usuarios" element={<Usuarios />} />
             </Routes>
           </Layout>
-        </PrivateRoute>
+        </AreaLogada></PrivateRoute>
       } />
     </Routes>
   )
