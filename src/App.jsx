@@ -22,6 +22,7 @@ import AberturaPublica from './pages/AberturaPublica'
 import Comissionadores from './pages/comercial/Comissionadores'
 import DocumentoComercial from './pages/comercial/DocumentoComercial'
 import ClienteApp from './pages/cliente/ClienteApp'
+import NoticiasAdmin from './pages/noticias/NoticiasAdmin'
 
 function Carregando() {
   const { signOut } = useAuth()
@@ -81,6 +82,7 @@ function AppRoutes() {
               <Route path="/comercial/comissionadores" element={<Comissionadores />} />
               <Route path="/relatorios" element={<Relatorios />} />
               <Route path="/usuarios" element={<Usuarios />} />
+<Route path="/noticias-admin" element={<NoticiasAdmin />} />
             </Routes>
           </Layout>
         </AreaLogada></PrivateRoute>
