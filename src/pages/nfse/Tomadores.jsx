@@ -16,10 +16,10 @@ const fmtDoc = (d) => {
 }
 const VAZIO = { id: null, client_id: '', cpf_cnpj: '', razao_social: '', email: '', fone: '', whatsapp: '', valor_padrao: '', observacao: '', endereco: null }
 
-export default function Tomadores() {
+export default function Tomadores({ clientId = '' }) {
   const [lista, setLista] = useState(null)
   const [clientes, setClientes] = useState([])
-  const [filtroCliente, setFiltroCliente] = useState('')
+  const [filtroCliente, setFiltroCliente] = useState(clientId)
   const [busca, setBusca] = useState('')
   const [form, setForm] = useState(null)
   const [msg, setMsg] = useState({ erro: '', ok: '' })
@@ -39,7 +39,7 @@ export default function Tomadores() {
   useEffect(() => { carregar() }, [carregar])
 
   const nomeEmpresa = useMemo(() => Object.fromEntries(clientes.map((c) => [c.id, c.nome_fantasia || c.razao_social])), [clientes])
-  const visiveis = (lista || []).filter((t) => (!filtroCliente || t.client_id === filtroCliente)
+  const visiveis = (lista || []).filter((t) => (!(clientId || filtroCliente) || t.client_id === (clientId || filtroCliente))
     && (!busca || (t.razao_social + ' ' + t.cpf_cnpj + ' ' + (t.email || '')).toLowerCase().includes(busca.toLowerCase())))
   const empresasComTomador = new Set((lista || []).map((t) => t.client_id)).size
 
@@ -92,12 +92,12 @@ export default function Tomadores() {
         <form onSubmit={salvar} style={S.card}>
           <h2 style={S.h2}>{form.id ? 'Editar tomador' : 'Novo tomador'}</h2>
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-            <Campo l="Empresa que emite a nota *" w={2}>
+            {!clientId && <Campo l="Empresa que emite a nota *" w={2}>
               <select style={S.input} value={form.client_id} onChange={(e) => set('client_id', e.target.value)} required disabled={!!form.id}>
                 <option value="">Escolha…</option>
                 {clientes.map((c) => <option key={c.id} value={c.id}>{(c.nome_fantasia || c.razao_social) + (c.temEmissor ? '' : ' (sem emissor)')}</option>)}
               </select>
-            </Campo>
+            </Campo>}
             <Campo l="CPF ou CNPJ do tomador *">
               <input style={S.input} value={form.cpf_cnpj} onChange={(e) => set('cpf_cnpj', digitos(e.target.value))} required disabled={!!form.id} />
             </Campo>
@@ -125,20 +125,20 @@ export default function Tomadores() {
 
       <div style={S.card}>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 6 }}>
-          <div style={{ flex: 1, minWidth: 200 }}>
+          {!clientId && <div style={{ flex: 1, minWidth: 200 }}>
             <label style={S.label}>Empresa</label>
             <select style={{ ...S.input, marginBottom: 0 }} value={filtroCliente} onChange={(e) => setFiltroCliente(e.target.value)}>
               <option value="">Todas as empresas</option>
               {clientes.filter((c) => c.temEmissor || (lista || []).some((t) => t.client_id === c.id)).map((c) => <option key={c.id} value={c.id}>{c.nome_fantasia || c.razao_social}</option>)}
             </select>
-          </div>
+          </div>}
           <div style={{ flex: 2, minWidth: 220 }}>
             <label style={S.label}>Buscar por nome, CPF/CNPJ ou e-mail</label>
             <input style={{ ...S.input, marginBottom: 0 }} value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Digite para filtrar…" />
           </div>
-          <button type="button" style={S.btn} onClick={() => { setForm({ ...VAZIO, client_id: filtroCliente }); setMsg({ erro: '', ok: '' }) }}><Plus size={14} /> Novo tomador</button>
+          <button type="button" style={S.btn} onClick={() => { setForm({ ...VAZIO, client_id: clientId || filtroCliente }); setMsg({ erro: '', ok: '' }) }}><Plus size={14} /> Novo tomador</button>
         </div>
-        <div style={{ fontSize: 12, color: '#64748b', margin: '8px 0 10px' }}>{lista === null ? 'Carregando…' : `${visiveis.length} tomador${visiveis.length === 1 ? '' : 'es'} na lista · ${(lista || []).length} no total, em ${empresasComTomador} empresa${empresasComTomador === 1 ? '' : 's'}`}</div>
+        <div style={{ fontSize: 12, color: '#64748b', margin: '8px 0 10px' }}>{lista === null ? 'Carregando…' : clientId ? `${visiveis.length} tomador${visiveis.length === 1 ? '' : 'es'} cadastrado${visiveis.length === 1 ? '' : 's'} para este cliente` : `${visiveis.length} tomador${visiveis.length === 1 ? '' : 'es'} na lista · ${(lista || []).length} no total, em ${empresasComTomador} empresa${empresasComTomador === 1 ? '' : 's'}`}</div>
 
         {lista !== null && visiveis.length === 0 && <div style={S.vazio}>Nenhum tomador encontrado.</div>}
         {visiveis.map((t) => (
@@ -146,7 +146,7 @@ export default function Tomadores() {
             <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ fontWeight: 700, fontSize: 14, color: '#1e293b' }}>{t.razao_social} <span style={{ fontSize: 10.5, fontWeight: 700, color: '#7a5800', background: '#fdf6e3', borderRadius: 6, padding: '1px 6px', marginLeft: 4 }}>{digitos(t.cpf_cnpj).length === 14 ? 'PJ' : 'PF'}</span></div>
               <div style={{ fontSize: 12, color: '#64748b' }}>{fmtDoc(t.cpf_cnpj)}{t.email ? ' · ' + t.email : ''}{t.fone || t.whatsapp ? ' · ' + (t.whatsapp || t.fone) : ''}</div>
-              <div style={{ fontSize: 11.5, color: '#94a3b8' }}>Emite: {nomeEmpresa[t.client_id] || '—'}{t.valor_padrao ? ' · valor padrão ' + brl(t.valor_padrao) : ''}{t.observacao ? ' · ' + t.observacao : ''}</div>
+              <div style={{ fontSize: 11.5, color: '#94a3b8' }}>{clientId ? '' : 'Emite: ' + (nomeEmpresa[t.client_id] || '—')}{t.valor_padrao ? (clientId ? '' : ' · ') + 'valor padrão ' + brl(t.valor_padrao) : ''}{t.observacao ? ' · ' + t.observacao : ''}</div>
             </div>
             <div style={{ display: 'flex', gap: 6 }}>
               <button type="button" style={S.btn2} onClick={() => { setForm({ ...VAZIO, ...t, email: t.email || '', fone: t.fone || '', whatsapp: t.whatsapp || '', valor_padrao: t.valor_padrao == null ? '' : String(t.valor_padrao).replace('.', ','), observacao: t.observacao || '' }); setMsg({ erro: '', ok: '' }); window.scrollTo({ top: 0, behavior: 'smooth' }) }}><Pencil size={13} /> Editar</button>

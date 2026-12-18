@@ -121,9 +121,9 @@ function Barras({ itens, max = 8, cor = OURO, vazio }) {
   )
 }
 
-export default function RelatorioNfse() {
+export default function RelatorioNfse({ clientId = '' }) {
   const [base, setBase] = useState(null)
-  const [f, setF] = useState({ clientId: '', ano: 0, mesDe: 1, mesAte: 12, servico: '', tomador: '', agrupar: 'codigo' })
+  const [f, setF] = useState({ clientId, ano: 0, mesDe: 1, mesAte: 12, servico: '', tomador: '', agrupar: 'codigo' })
   const [rel, setRel] = useState(null)
   const [carregando, setCarregando] = useState(false)
   const [erro, setErro] = useState('')
@@ -134,7 +134,7 @@ export default function RelatorioNfse() {
   useEffect(() => {
     nfseApi('relatorio_clientes').then((r) => {
       setBase(r)
-      const melhor = [...r.clientes].filter((c) => c.notas > 0).sort((a, b) => b.total - a.total)[0] || r.clientes[0]
+      const melhor = clientId ? r.clientes.find((c) => c.id === clientId) : ([...r.clientes].filter((c) => c.notas > 0).sort((a, b) => b.total - a.total)[0] || r.clientes[0])
       if (melhor) setF((x) => ({ ...x, clientId: melhor.id, ano: (melhor.anos && melhor.anos[0]) || r.anoAtual }))
       else setF((x) => ({ ...x, ano: r.anoAtual }))
     }).catch((e) => setErro(e.message))
@@ -184,12 +184,12 @@ export default function RelatorioNfse() {
     <div>
       <div style={S.card}>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-          <div style={{ flex: 2, minWidth: 220 }}>
+          {!clientId && <div style={{ flex: 2, minWidth: 220 }}>
             <label style={S.label}>Cliente</label>
             <select style={{ ...S.input, marginBottom: 0 }} value={f.clientId} onChange={(e) => trocarCliente(e.target.value)}>
               {listaClientes.map((c) => <option key={c.id} value={c.id}>{c.nome}{c.notas ? ` — ${c.notas} nota${c.notas > 1 ? 's' : ''}` : ' — sem notas'}</option>)}
             </select>
-          </div>
+          </div>}
           <div style={{ width: 100 }}>
             <label style={S.label}>Ano</label>
             <select style={{ ...S.input, marginBottom: 0 }} value={f.ano} onChange={(e) => set('ano', Number(e.target.value))}>{anos.map((a) => <option key={a} value={a}>{a}</option>)}</select>
@@ -231,7 +231,7 @@ export default function RelatorioNfse() {
             <button type="button" style={{ ...S.btn, background: 'linear-gradient(135deg,#C9960A,#A87400)', opacity: baixando || !rel ? 0.6 : 1 }} disabled={baixando || !rel} onClick={baixar}><Download size={14} /> {baixando ? 'Gerando…' : 'Baixar PDF'}</button>
           </div>
         </div>
-        <label style={{ display: 'block', fontSize: 12, color: SUB, marginTop: 10 }}><input type="checkbox" checked={soComNotas} onChange={(e) => setSoComNotas(e.target.checked)} /> Listar só clientes que já têm notas</label>
+        {!clientId && <label style={{ display: 'block', fontSize: 12, color: SUB, marginTop: 10 }}><input type="checkbox" checked={soComNotas} onChange={(e) => setSoComNotas(e.target.checked)} /> Listar só clientes que já têm notas</label>}
       </div>
 
       {erro && <div style={S.erro}>{erro}</div>}

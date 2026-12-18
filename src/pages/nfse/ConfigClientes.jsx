@@ -6,13 +6,13 @@ import EmitirOnline, { StatusNota } from '../cliente/EmitirOnline'
 import { S, brl, dataBR, digitos } from './estilos'
 import { Campo, Certificado } from './CertificadoCard'
 
-// Sub-menu "Configuração dos clientes": cadastro do emissor de cada cliente (regime, serviços, liberação),
+// Telas de um cliente: cadastro do emissor de cada cliente (regime, serviços, liberação),
 // certificado próprio do cliente (opcional), emissão manual pela equipe e lista de notas.
 
 const REGIME_PADRAO = { opSimpNac: '3', regApTribSN: '1', regEspTrib: '0', pTotTribSN: '', pTotTribFed: '', pTotTribEst: '', pTotTribMun: '' }
 const SERVICO_VAZIO = () => ({ id: 's' + Date.now().toString(36), apelido: '', codigoTributacaoNacional: '', codigoTributacaoMunicipal: '', descricao: '', nbs: '', retencaoIss: false })
 
-function Cadastro({ cliente, emissor, onSalvo }) {
+export function Cadastro({ cliente, emissor, onSalvo }) {
   const ini = () => ({
     cnpj: digitos(cliente.cnpj), nome: cliente.razao_social || '',
     ambiente: emissor ? emissor.ambiente : 'homologacao',
@@ -175,19 +175,22 @@ function Cadastro({ cliente, emissor, onSalvo }) {
       {emissor ? (
         d.certificadoModo === 'proprio'
           ? <Certificado titulo="Certificado digital do cliente (A1)" info={infoCert} ajuda="A senha é digitada por você e fica guardada cifrada no servidor; ela não volta para o navegador." onSalvar={(c) => salvar(c)} />
-          : <div style={S.aviso}>Este cliente emite com o certificado do escritório (procuração). O certificado do escritório é enviado no sub-menu “Certificado”.</div>
+          : <div style={S.aviso}>Este cliente emite com o certificado do escritório (procuração). O certificado do escritório é enviado em “Certificado do escritório” (botão no alto da página).</div>
       ) : <div style={S.aviso}>Crie o emissor primeiro; depois você poderá enviar o certificado.</div>}
     </form>
   )
 }
 
-function ListaNotas({ clientId, atualizar }) {
+export function ListaNotas({ clientId, cnpj, atualizar }) {
   const [notas, setNotas] = useState(null)
   const [msg, setMsg] = useState('')
   const carregar = useCallback(async () => {
-    const { data } = await supabase.from('nfse_notas').select('id,status,numero_nfse,valor,competencia,tomador_nome,ambiente,erros,pdf_path,xml_path,chave_acesso,created_at,origem').eq('client_id', clientId).order('created_at', { ascending: false }).limit(100)
+    // As notas do cliente são as que ele emitiu como prestador (CNPJ); sem CNPJ, cai para o vínculo por cliente.
+    let q = supabase.from('nfse_notas').select('id,status,numero_nfse,valor,competencia,tomador_nome,ambiente,erros,pdf_path,xml_path,chave_acesso,created_at,origem')
+    q = cnpj ? q.eq('prestador_cnpj', cnpj) : q.eq('client_id', clientId)
+    const { data } = await q.order('competencia', { ascending: false }).order('created_at', { ascending: false }).limit(200)
     setNotas(data || [])
-  }, [clientId])
+  }, [clientId, cnpj])
   useEffect(() => { carregar() }, [carregar, atualizar])
 
   async function conciliar(n) {
@@ -201,7 +204,7 @@ function ListaNotas({ clientId, atualizar }) {
   }
   return (
     <div style={S.card}>
-      <h2 style={S.h2}>Notas deste cliente</h2>
+      <h2 style={S.h2}>Notas emitidas</h2>
       {msg && <div style={S.aviso}>{msg}</div>}
       {notas === null ? <div style={S.vazio}>Carregando…</div> : notas.length === 0 ? <div style={S.vazio}>Nenhuma nota ainda.</div> : notas.map((n) => (
         <div key={n.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '10px 0', borderBottom: '1px solid #f1f5f9', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -218,68 +221,6 @@ function ListaNotas({ clientId, atualizar }) {
           </div>
         </div>
       ))}
-    </div>
-  )
-}
-
-export default function ConfigClientes() {
-  const [clientes, setClientes] = useState([])
-  const [emissores, setEmissores] = useState({})
-  const [sel, setSel] = useState(null)
-  const [aba, setAba] = useState('cadastro')
-  const [busca, setBusca] = useState('')
-  const [contador, setContador] = useState(0)
-
-  const carregar = useCallback(async () => {
-    const [c, e] = await Promise.all([
-      supabase.from('clients').select('id,cnpj,razao_social,nome_fantasia,inscricao_municipal,email,telefone,status').order('razao_social'),
-      supabase.from('nfse_emissores').select('*'),
-    ])
-    setClientes(c.data || [])
-    setEmissores(Object.fromEntries((e.data || []).map((x) => [x.client_id, x])))
-  }, [])
-  useEffect(() => { carregar() }, [carregar])
-
-  const cliente = clientes.find((c) => c.id === sel)
-  const emissor = sel ? emissores[sel] : null
-  const lista = clientes
-    .filter((c) => !busca || (c.razao_social + ' ' + (c.nome_fantasia || '') + ' ' + c.cnpj).toLowerCase().includes(busca.toLowerCase()))
-    .sort((x, y) => (emissores[y.id] ? 1 : 0) - (emissores[x.id] ? 1 : 0))
-
-  return (
-    <div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(240px, 300px) 1fr', gap: 16, alignItems: 'start' }}>
-        <div style={S.card}>
-          <input style={S.input} placeholder="Buscar cliente…" value={busca} onChange={(e) => setBusca(e.target.value)} />
-          <div style={{ maxHeight: 520, overflowY: 'auto' }}>
-            {lista.map((c) => {
-              const em = emissores[c.id]
-              return (
-                <button key={c.id} onClick={() => { setSel(c.id); setAba('cadastro') }} style={{ display: 'block', width: '100%', textAlign: 'left', border: 0, background: sel === c.id ? '#eef2ff' : 'transparent', borderRadius: 8, padding: '8px 10px', cursor: 'pointer', marginBottom: 2 }}>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: '#1e293b' }}>{c.nome_fantasia || c.razao_social}</div>
-                  <div style={{ fontSize: 11, color: em ? (em.tem_certificado || em.certificado_modo === 'procuracao' ? '#15803d' : '#b45309') : '#94a3b8' }}>{em ? (em.tem_certificado || em.certificado_modo === 'procuracao' ? 'Emissor pronto · ' + (em.ambiente === 'producao' ? 'produção' : 'teste') + (em.certificado_modo === 'procuracao' ? ' · cert. do escritório' : '') : 'Emissor sem certificado') : 'Sem emissor'}</div>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-        <div>
-          {!cliente ? <div style={{ ...S.card, ...S.vazio }}>Escolha um cliente na lista.</div> : (
-            <>
-              <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
-                {[['cadastro', 'Cadastro'], ['emitir', 'Emitir nota'], ['notas', 'Notas']].map(([k, n]) => (
-                  <button key={k} onClick={() => setAba(k)} style={{ ...S.btn2, background: aba === k ? '#eef2ff' : 'white', borderColor: aba === k ? '#6366f1' : '#cbd5e1', color: aba === k ? '#4338ca' : '#334155' }}>{n}</button>
-                ))}
-              </div>
-              {aba === 'cadastro' && <Cadastro cliente={cliente} emissor={emissor} onSalvo={(r) => { setEmissores((m) => ({ ...m, [cliente.id]: r })); carregar() }} />}
-              {aba === 'emitir' && (emissor && (emissor.tem_certificado || emissor.certificado_modo === 'procuracao')
-                ? <EmitirOnline key={cliente.id} emissor={emissor} clientId={cliente.id} onEmitida={() => setContador((x) => x + 1)} />
-                : <div style={S.aviso}>Cadastre o emissor (e envie o certificado do cliente, se ele usar o próprio) antes de emitir.</div>)}
-              {aba === 'notas' && <ListaNotas clientId={cliente.id} atualizar={contador} />}
-            </>
-          )}
-        </div>
-      </div>
     </div>
   )
 }

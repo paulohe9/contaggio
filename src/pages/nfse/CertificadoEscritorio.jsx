@@ -59,7 +59,7 @@ export default function CertificadoEscritorio() {
             onSalvar={async (c) => { await nfseApi('salvar_procurador', c); carregar() }} />
         )}
         <div style={{ ...S.aviso, marginBottom: 0 }}>
-          Para um cliente emitir pelo certificado do escritório, ele precisa ter autorizado a Aggio a emitir em seu nome (procuração) e estar com o certificado “Do escritório” em Configuração dos clientes. Certificado A3 (token ou cartão) não pode ser enviado ao sistema; use o A1.
+          Para um cliente emitir pelo certificado do escritório, ele precisa ter autorizado a Aggio a emitir em seu nome (procuração) e estar com o certificado “Do escritório” no Cadastro do cliente. Certificado A3 (token ou cartão) não pode ser enviado ao sistema; use o A1.
         </div>
       </div>
 

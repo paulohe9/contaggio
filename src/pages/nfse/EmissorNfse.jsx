@@ -1,45 +1,42 @@
-import { Link, Navigate, useLocation } from 'react-router-dom'
-import { Users, Handshake, ShieldCheck, BarChart2 } from 'lucide-react'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { Users, ShieldCheck } from 'lucide-react'
 import { S } from './estilos'
-import ConfigClientes from './ConfigClientes'
-import Tomadores from './Tomadores'
+import ClientesNfse from './ClientesNfse'
+import ClienteNfse from './ClienteNfse'
 import CertificadoEscritorio from './CertificadoEscritorio'
-import RelatorioNfse from './RelatorioNfse'
 
-// Emissor de NFS-e: página com sub-menus (rotas /emissor-nfse/<aba>).
-export const ABAS_NFSE = [
-  { id: 'clientes', label: 'Configuração dos clientes', icon: Users, titulo: 'Configuração dos clientes', desc: 'Cadastro do emissor de cada cliente (regime, serviços, liberação), emissão pela equipe e lista de notas. Comece sempre em “Teste” e só libere produção depois de uma nota de teste autorizada.' },
-  { id: 'tomadores', label: 'Tomadores e clientes', icon: Handshake, titulo: 'Tomadores e clientes', desc: 'Os clientes de cada empresa (quem recebe as notas). Já vêm do emissor antigo e também são salvos automaticamente a cada nota emitida.' },
-  { id: 'certificado', label: 'Certificado', icon: ShieldCheck, titulo: 'Certificado digital', desc: 'Certificado A1 da Aggio, usado nas emissões por procuração, e a validade dos certificados de todos os clientes.' },
-  { id: 'relatorios', label: 'Relatórios por cliente', icon: BarChart2, titulo: 'Relatórios por cliente', desc: 'Painel estratégico do ano com filtros e PDF pronto para enviar ao cliente.' },
-]
-
+// Emissor de NFS-e:
+//   /emissor-nfse                         → lista de clientes
+//   /emissor-nfse/cliente/<id>[/<aba>]    → tudo de um cliente (resumo, emitir, notas, tomadores, relatório, cadastro)
+//   /emissor-nfse/certificado             → certificado do escritório (Aggio)
 export default function EmissorNfse() {
   const { pathname } = useLocation()
-  if (!pathname.split('/')[2]) return <Navigate to="/emissor-nfse/clientes" replace />
-  const id = pathname.split('/')[2]
-  const aba = ABAS_NFSE.find((a) => a.id === id) || ABAS_NFSE[0]
+  const nav = useNavigate()
+  const [, , p1, p2, p3] = pathname.replace(/\/+$/, '').split('/')
+
+  if (p1 && p1 !== 'cliente' && p1 !== 'certificado') return <Navigate to="/emissor-nfse" replace />
+  const emCliente = p1 === 'cliente' && p2
+  const certificado = p1 === 'certificado'
 
   return (
     <div>
-      <h1 style={S.h1}>Emissor de NFS-e</h1>
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '10px 0 14px' }}>
-        {ABAS_NFSE.map((a) => {
-          const Icon = a.icon
-          const ativo = a.id === aba.id
-          return (
-            <Link key={a.id} to={'/emissor-nfse/' + a.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 14px', borderRadius: 10, fontSize: 13, fontWeight: 700, textDecoration: 'none', border: '1px solid ' + (ativo ? '#C9960A' : '#cbd5e1'), background: ativo ? '#fdf6e3' : 'white', color: ativo ? '#7a5800' : '#334155' }}>
-              <Icon size={15} /> {a.label}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+        <div>
+          <h1 style={S.h1}>Emissor de NFS-e</h1>
+          <div style={{ fontSize: 13, color: '#64748b' }}>{emCliente ? 'Tudo deste cliente em um só lugar.' : certificado ? 'Certificado A1 da Aggio, usado nas emissões por procuração.' : 'Escolha um cliente para ver e emitir as notas dele.'}</div>
+        </div>
+        <div style={{ display: 'flex', gap: 6 }}>
+          {[['/emissor-nfse', 'Clientes', Users, !certificado], ['/emissor-nfse/certificado', 'Certificado do escritório', ShieldCheck, certificado]].map(([to, n, Icon, ativo]) => (
+            <Link key={to} to={to} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 14px', borderRadius: 10, fontSize: 13, fontWeight: 700, textDecoration: 'none', border: '1px solid ' + (ativo ? '#C9960A' : '#cbd5e1'), background: ativo ? '#fdf6e3' : 'white', color: ativo ? '#7a5800' : '#334155' }}>
+              <Icon size={15} /> {n}
             </Link>
-          )
-        })}
+          ))}
+        </div>
       </div>
-      <div style={S.sub}>{aba.desc}</div>
 
-      {aba.id === 'clientes' && <ConfigClientes />}
-      {aba.id === 'tomadores' && <Tomadores />}
-      {aba.id === 'certificado' && <CertificadoEscritorio />}
-      {aba.id === 'relatorios' && <RelatorioNfse />}
+      {certificado && <CertificadoEscritorio />}
+      {emCliente && <ClienteNfse id={p2} aba={p3 || 'resumo'} irPara={(a) => nav(`/emissor-nfse/cliente/${p2}/${a}`)} />}
+      {!certificado && !emCliente && <ClientesNfse />}
     </div>
   )
 }
