@@ -668,7 +668,7 @@ function EmitirNota({ cliente }) {
     supabase.from('nfse_emissores').select('*').maybeSingle().then(({ data }) => setEm(data || null))
   }, [])
   if (em === undefined) return <div style={S.vazio}>Carregando…</div>
-  if (em && em.ativo && em.tem_certificado && em.cliente_pode_emitir && (em.ambiente !== 'producao' || em.producao_liberada)) {
+  if (em && em.ativo && (em.tem_certificado || em.certificado_modo === 'procuracao') && em.cliente_pode_emitir && (em.ambiente !== 'producao' || em.producao_liberada)) {
     return (
       <div>
         <h1 style={S.h1}>Emitir nota fiscal</h1>
