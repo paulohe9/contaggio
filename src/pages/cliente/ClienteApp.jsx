@@ -4,6 +4,8 @@ import { Home, FileText, FolderOpen, Receipt, MessageSquare, LogOut, Upload, Sen
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
 import { enderecoPelaReceita } from '../../lib/emissor'
+import EmitirOnline from './EmitirOnline'
+import { nfseApi } from '../../lib/nfseOnline'
 
 // Área do cliente do Contaggio: tudo aqui só enxerga a empresa do próprio login (garantido no banco por RLS).
 
@@ -32,9 +34,9 @@ const S = {
 
 const COR = { pendente: ['#fef3c7', '#b45309'], recusado: ['#fee2e2', '#b91c1c'], enviado: ['#dbeafe', '#1d4ed8'], aprovado: ['#dcfce7', '#15803d'],
   aberta: ['#dbeafe', '#1d4ed8'], em_andamento: ['#fef3c7', '#b45309'], concluida: ['#dcfce7', '#15803d'], cancelada: ['#f1f5f9', '#64748b'],
-  autorizada: ['#dcfce7', '#15803d'], rejeitada: ['#fee2e2', '#b91c1c'], enviando: ['#dbeafe', '#1d4ed8'], cancelada_nf: ['#f1f5f9', '#64748b'] }
+  pendente_verificacao: ['#fef3c7', '#b45309'], nao_gerada: ['#f1f5f9', '#64748b'], autorizada: ['#dcfce7', '#15803d'], rejeitada: ['#fee2e2', '#b91c1c'], enviando: ['#dbeafe', '#1d4ed8'], cancelada_nf: ['#f1f5f9', '#64748b'] }
 const ROTULO = { pendente: 'Pendente', recusado: 'Recusado', enviado: 'Em análise', aprovado: 'Aprovado', aberta: 'Aberta', em_andamento: 'Em andamento',
-  concluida: 'Concluída', cancelada: 'Cancelada', autorizada: 'Autorizada', rejeitada: 'Rejeitada', enviando: 'Enviando' }
+  concluida: 'Concluída', cancelada: 'Cancelada', autorizada: 'Autorizada', rejeitada: 'Rejeitada', enviando: 'Enviando', pendente_verificacao: 'Pendente', nao_gerada: 'Não gerada' }
 
 function Etiqueta({ s }) {
   const c = COR[s] || ['#f1f5f9', '#475569']
@@ -528,6 +530,7 @@ function Notas() {
               <Etiqueta s={n.status} />
               {n.pdf_path && <button style={S.btn2} onClick={() => abrirArquivo(n.pdf_path)}>PDF</button>}
               {n.xml_path && <button style={S.btn2} onClick={() => abrirArquivo(n.xml_path)}>XML</button>}
+              {n.status === 'pendente_verificacao' && <button style={S.btn2} onClick={() => nfseApi('conciliar', { notaId: n.id }).then((r) => { alert(r.resultado); window.location.reload() }).catch((e) => alert(e.message))}>Conciliar</button>}
             </div>
           </div>
         ))}
@@ -588,7 +591,7 @@ function Solicitacoes({ cliente }) {
 }
 
 /* ---------- Emitir nota (pedido ao escritório) ---------- */
-function EmitirNota({ cliente }) {
+function EmitirNotaPedido({ cliente }) {
   const vazio = { doc: '', nome: '', descricao: '', valor: '', data: hoje(), obs: '' }
   const [f, setF] = useState(vazio)
   const [msg, setMsg] = useState({ erro: '', ok: '' })
@@ -656,6 +659,25 @@ function EmitirNota({ cliente }) {
       </form>
     </div>
   )
+}
+
+/* ---------- Emitir nota: direto (online) quando liberado; senão, pedido ao escritório ---------- */
+function EmitirNota({ cliente }) {
+  const [em, setEm] = useState(undefined)
+  useEffect(() => {
+    supabase.from('nfse_emissores').select('*').maybeSingle().then(({ data }) => setEm(data || null))
+  }, [])
+  if (em === undefined) return <div style={S.vazio}>Carregando…</div>
+  if (em && em.ativo && em.tem_certificado && em.cliente_pode_emitir && (em.ambiente !== 'producao' || em.producao_liberada)) {
+    return (
+      <div>
+        <h1 style={S.h1}>Emitir nota fiscal</h1>
+        <div style={S.sub}>Preencha os dados, confira e emita a NFS-e na hora. A nota fica disponível em “Notas emitidas”.</div>
+        <EmitirOnline emissor={em} />
+      </div>
+    )
+  }
+  return <EmitirNotaPedido cliente={cliente} />
 }
 
 /* ---------- Casca ---------- */
