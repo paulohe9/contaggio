@@ -1,5 +1,6 @@
 {
-  "rewrites": [{ "source": "/(.*)", "destination": "/" }],
+  "functions": { "api/nfse.js": { "maxDuration": 60, "includeFiles": "node_modules/pdfkit/js/data/**" } },
+  "rewrites": [{ "source": "/((?!api/).*)", "destination": "/" }],
   "headers": [
     {
       "source": "/(.*)",
