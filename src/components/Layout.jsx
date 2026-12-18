@@ -4,7 +4,7 @@ import { useAuth } from '../contexts/AuthContext'
 import {
   LayoutDashboard, Users, Wallet, ClipboardList, Scale, UserCog,
   ChevronLeft, ChevronRight, ChevronDown, LogOut, Inbox, BarChart2,
-  Target, Briefcase, HardHat, FolderOpen, Handshake
+  Target, Briefcase, HardHat, FolderOpen, Handshake, ShieldCheck
 } from 'lucide-react'
 
 const G = '#C9960A'   // dourado Aggio
@@ -60,7 +60,7 @@ export default function Layout({ children }) {
   const allNavItems = [
     ...navItems,
 ...(['admin', 'gerente'].includes(profile?.role) ? [{ path: '/noticias-admin', label: 'Notícias do portal', icon: Briefcase }] : []),
-...(['admin', 'gerente'].includes(profile?.role) ? [{ path: '/emissor-nfse', label: 'Emissor de NFS-e', icon: Briefcase }] : []),
+...(['admin', 'gerente'].includes(profile?.role) ? [{ key: 'emissor', label: 'Emissor de NFS-e', icon: Briefcase, children: [{ path: '/emissor-nfse/clientes', label: 'Configuração dos clientes', icon: Users }, { path: '/emissor-nfse/tomadores', label: 'Tomadores e clientes', icon: Handshake }, { path: '/emissor-nfse/certificado', label: 'Certificado', icon: ShieldCheck }, { path: '/emissor-nfse/relatorios', label: 'Relatórios por cliente', icon: BarChart2 }] }] : []),
     ...(profile?.role === 'admin' ? [{ path: '/usuarios', label: 'Usuários', icon: UserCog }] : [])
   ]
 
