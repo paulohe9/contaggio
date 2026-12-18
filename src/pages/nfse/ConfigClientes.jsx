@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react'
-import { Plug, Trash2, Plus } from 'lucide-react'
+import { Plug, Trash2, Plus, Mail, Upload, FileDown, X } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { nfseApi, abrirArquivoNota } from '../../lib/nfseOnline'
 import EmitirOnline, { StatusNota } from '../cliente/EmitirOnline'
@@ -181,9 +181,64 @@ export function Cadastro({ cliente, emissor, onSalvo }) {
   )
 }
 
+
+function EmailModal({ nota, onFechar }) {
+  const [info, setInfo] = useState(null)
+  const [f, setF] = useState({ para: '', assunto: '', mensagem: '', anexarPdf: true, anexarXml: true })
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState({ erro: '', ok: '' })
+  useEffect(() => {
+    nfseApi('email_preparar', { notaId: nota.id }).then((r) => { setInfo(r); setF((x) => ({ ...x, para: r.para || '', assunto: r.assunto, mensagem: r.mensagem })) }).catch((e) => setMsg({ erro: e.message, ok: '' }))
+  }, [nota.id])
+  async function enviar(e) {
+    e.preventDefault(); setBusy(true); setMsg({ erro: '', ok: '' })
+    try { const r = await nfseApi('enviar_email', { notaId: nota.id, ...f }); setMsg({ erro: '', ok: 'E-mail enviado para ' + r.para + '.' }) } catch (er) { setMsg({ erro: er.message, ok: '' }) }
+    setBusy(false)
+  }
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.5)', zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onMouseDown={(e) => { if (e.target === e.currentTarget) onFechar() }}>
+      <form onSubmit={enviar} style={{ background: 'white', borderRadius: 16, padding: 22, width: '100%', maxWidth: 560, maxHeight: '92vh', overflowY: 'auto' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          <h2 style={{ ...S.h2, margin: 0 }}>Enviar NFS-e {nota.numero_nfse ? 'nº ' + nota.numero_nfse : ''} por e-mail</h2>
+          <button type="button" style={{ ...S.btn2, padding: '6px 8px' }} onClick={onFechar} aria-label="Fechar"><X size={14} /></button>
+        </div>
+        {!info && !msg.erro && <div style={S.vazio}>Carregando…</div>}
+        {info && !info.configurado && (
+          <div style={S.aviso}>
+            O envio ainda não foi ligado ao Gmail da Aggio. No Vercel (Settings → Environment Variables), crie <b>SMTP_USER</b> (o e-mail do Gmail) e <b>SMTP_PASS</b> (uma <b>senha de app</b> do Google, gerada em myaccount.google.com/apppasswords com a verificação em duas etapas ligada), marque como Sensitive e faça um redeploy.
+          </div>
+        )}
+        {msg.erro && <div style={S.erro}>{msg.erro}</div>}
+        {msg.ok && <div style={S.ok}>{msg.ok}</div>}
+        {info && (
+          <>
+            {info.configurado && <div style={{ fontSize: 12, color: '#64748b', marginBottom: 10 }}>Sai de <b>{info.remetente}</b>{info.ultimoEnvio ? ' · último envio para ' + info.ultimoEnvio.para + ' em ' + dataBR(info.ultimoEnvio.em) : ''}</div>}
+            <label style={S.label}>Para (separe vários e-mails por vírgula)</label>
+            <input style={S.input} value={f.para} onChange={(e) => setF({ ...f, para: e.target.value })} placeholder="cliente@email.com" required />
+            <label style={S.label}>Assunto</label>
+            <input style={S.input} value={f.assunto} onChange={(e) => setF({ ...f, assunto: e.target.value })} required />
+            <label style={S.label}>Mensagem</label>
+            <textarea style={{ ...S.input, minHeight: 150, fontFamily: 'inherit' }} value={f.mensagem} onChange={(e) => setF({ ...f, mensagem: e.target.value })} />
+            <div style={{ display: 'flex', gap: 18, marginBottom: 14, fontSize: 13 }}>
+              <label><input type="checkbox" checked={f.anexarPdf} onChange={(e) => setF({ ...f, anexarPdf: e.target.checked })} /> Anexar PDF (DANFSe)</label>
+              <label><input type="checkbox" checked={f.anexarXml} onChange={(e) => setF({ ...f, anexarXml: e.target.checked })} /> Anexar XML</label>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button style={{ ...S.btn, opacity: busy || !info.configurado ? 0.6 : 1 }} disabled={busy || !info.configurado}><Mail size={14} /> {busy ? 'Enviando…' : 'Enviar e-mail'}</button>
+              <button type="button" style={S.btn2} onClick={onFechar}>Fechar</button>
+            </div>
+          </>
+        )}
+      </form>
+    </div>
+  )
+}
+
 export function ListaNotas({ clientId, cnpj, atualizar }) {
   const [notas, setNotas] = useState(null)
   const [msg, setMsg] = useState('')
+  const [emailNota, setEmailNota] = useState(null)
+  const [importando, setImportando] = useState(false)
   const carregar = useCallback(async () => {
     // As notas do cliente são as que ele emitiu como prestador (CNPJ); sem CNPJ, cai para o vínculo por cliente.
     let q = supabase.from('nfse_notas').select('id,status,numero_nfse,valor,competencia,tomador_nome,ambiente,erros,pdf_path,xml_path,chave_acesso,created_at,origem')
@@ -197,6 +252,22 @@ export function ListaNotas({ clientId, cnpj, atualizar }) {
     setMsg('')
     try { const r = await nfseApi('conciliar', { notaId: n.id }); setMsg(r.resultado); carregar() } catch (e) { setMsg(e.message) }
   }
+  async function importarXmls(ev) {
+    const arqs = Array.from(ev.target.files || [])
+    ev.target.value = ''
+    if (!arqs.length) return
+    setImportando(true); setMsg('')
+    let ok = 0; const falhas = []
+    try {
+      for (let i = 0; i < arqs.length; i += 10) {
+        const lote = await Promise.all(arqs.slice(i, i + 10).map(async (f) => ({ nome: f.name, xml: await f.text() })))
+        const r = await nfseApi('anexar_xml', { arquivos: lote })
+        r.resultados.forEach((x) => { if (x.ok) ok++; else falhas.push(`${x.nome}: ${x.erro}`) })
+      }
+    } catch (e) { falhas.push(e.message) }
+    setMsg(`${ok} XML${ok === 1 ? '' : 's'} importado${ok === 1 ? '' : 's'}${falhas.length ? '. Não deu certo: ' + falhas.slice(0, 3).join(' | ') + (falhas.length > 3 ? ` (+${falhas.length - 3})` : '') : '.'}`)
+    setImportando(false); carregar()
+  }
   async function cancelar(n) {
     const motivo = window.prompt('Motivo do cancelamento (mínimo 15 caracteres):')
     if (!motivo) return
@@ -204,8 +275,15 @@ export function ListaNotas({ clientId, cnpj, atualizar }) {
   }
   return (
     <div style={S.card}>
-      <h2 style={S.h2}>Notas emitidas</h2>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+        <h2 style={{ ...S.h2, margin: 0 }}>Notas emitidas</h2>
+        <label style={{ ...S.btn2, opacity: importando ? 0.6 : 1 }} title="Use para notas emitidas fora do Contaggio: o sistema liga cada XML à nota pela chave de acesso">
+          <Upload size={13} /> {importando ? 'Importando…' : 'Importar XMLs'}
+          <input type="file" accept=".xml,text/xml,application/xml" multiple style={{ display: 'none' }} disabled={importando} onChange={importarXmls} />
+        </label>
+      </div>
       {msg && <div style={S.aviso}>{msg}</div>}
+      {emailNota && <EmailModal nota={emailNota} onFechar={() => setEmailNota(null)} />}
       {notas === null ? <div style={S.vazio}>Carregando…</div> : notas.length === 0 ? <div style={S.vazio}>Nenhuma nota ainda.</div> : notas.map((n) => (
         <div key={n.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '10px 0', borderBottom: '1px solid #f1f5f9', alignItems: 'center', flexWrap: 'wrap' }}>
           <div>
@@ -214,8 +292,10 @@ export function ListaNotas({ clientId, cnpj, atualizar }) {
           </div>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
             <StatusNota s={n.status} />
-            {n.pdf_path && <button style={S.btn2} onClick={() => abrirArquivoNota(n.id, 'pdf').catch((e) => alert(e.message))}>PDF</button>}
-            {n.xml_path && <button style={S.btn2} onClick={() => abrirArquivoNota(n.id, 'xml').catch((e) => alert(e.message))}>XML</button>}
+            {n.xml_path && ['autorizada', 'cancelada'].includes(n.status) && <button style={S.btn2} title="DANFSe v2.0 (leiaute nacional)" onClick={() => abrirArquivoNota(n.id, 'pdf').catch((e) => setMsg(e.message))}><FileDown size={13} /> PDF</button>}
+            {n.xml_path && <button style={S.btn2} onClick={() => abrirArquivoNota(n.id, 'xml').catch((e) => setMsg(e.message))}><FileDown size={13} /> XML</button>}
+            {n.xml_path && n.status === 'autorizada' && <button style={S.btn2} onClick={() => setEmailNota(n)}><Mail size={13} /> E-mail</button>}
+            {!n.xml_path && n.status === 'autorizada' && <span style={{ fontSize: 11, color: '#b45309' }}>sem XML — use “Importar XMLs”</span>}
             {['pendente_verificacao', 'enviando'].includes(n.status) && <button style={S.btn2} onClick={() => conciliar(n)}>Conciliar</button>}
             {n.status === 'autorizada' && <button style={S.btn2} onClick={() => cancelar(n)}>Cancelar</button>}
           </div>
