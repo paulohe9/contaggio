@@ -84,7 +84,7 @@ function AppRoutes() {
               <Route path="/relatorios" element={<Relatorios />} />
               <Route path="/usuarios" element={<Usuarios />} />
 <Route path="/noticias-admin" element={<NoticiasAdmin />} />
-<Route path="/emissor-nfse" element={<EmissorNfse />} />
+<Route path="/emissor-nfse/*" element={<EmissorNfse />} />
             </Routes>
           </Layout>
         </AreaLogada></PrivateRoute>
