@@ -410,14 +410,125 @@ async function acaoCancelar(a, corpo) {
   return { ok: true, nota: paraTela(data) };
 }
 
+async function lerXmlDaNota(db, nota) {
+  if (!nota.xml_path) throw erro(404, 'Esta nota ainda não tem o XML guardado. Use “Importar XML” na aba Notas.');
+  const { data, error } = await db.storage.from(BUCKET).download(nota.xml_path);
+  if (error || !data) throw erro(404, 'Não encontrei o arquivo XML desta nota.');
+  return Buffer.from(await data.arrayBuffer()).toString('utf-8');
+}
+
+/** DANFSe v2.0 sempre gerado na hora, a partir do XML guardado (o leiaute segue a NT 008/2026 e pode evoluir). */
+async function pdfDaNota(db, nota, xml) {
+  const buf = await gerarDanfsePdf(xml, { cancelada: nota.status === 'cancelada' });
+  const pdfPath = nota.pdf_path || `nfse/${nota.client_id}/DANFSe-${nota.numero_nfse || nota.chave_acesso}.pdf`;
+  const up = await db.storage.from(BUCKET).upload(pdfPath, buf, { contentType: 'application/pdf', upsert: true });
+  if (!up.error && pdfPath !== nota.pdf_path) await db.from('nfse_notas').update({ pdf_path: pdfPath }).eq('id', nota.id);
+  return { buf, pdfPath };
+}
+
+const nomeArquivo = (nota, ext) => `${ext === 'pdf' ? 'DANFSe' : 'NFSe'}-${String(nota.numero_nfse || nota.chave_acesso || 'nota').replace(/[^\w-]/g, '')}.${ext}`;
+
 async function acaoBaixar(a, corpo) {
   const nota = await notaDoAtor(a, corpo.notaId);
   const db = admin();
-  const caminho = corpo.tipo === 'xml' ? nota.xml_path : nota.pdf_path;
-  if (!caminho) throw erro(404, 'Arquivo não disponível para esta nota.');
-  const { data, error } = await db.storage.from(BUCKET).createSignedUrl(caminho, 300);
+  const xml = await lerXmlDaNota(db, nota);
+  let caminho;
+  if (corpo.tipo === 'xml') caminho = nota.xml_path;
+  else caminho = (await pdfDaNota(db, nota, xml)).pdfPath;
+  const { data, error } = await db.storage.from(BUCKET).createSignedUrl(caminho, 300, { download: nomeArquivo(nota, corpo.tipo === 'xml' ? 'xml' : 'pdf') });
   if (error) throw erro(500, error.message);
   return { url: data.signedUrl };
+}
+
+/** Guarda o XML autorizado (de notas importadas ou emitidas fora do Contaggio) e liga à nota pela chave de acesso. */
+async function acaoAnexarXml(a, corpo) {
+  exigirGestao(a);
+  const lista = Array.isArray(corpo.arquivos) ? corpo.arquivos.slice(0, 15) : [];
+  if (!lista.length) throw erro(400, 'Nenhum arquivo enviado.');
+  const db = admin();
+  const resultados = [];
+  for (const f of lista) {
+    const nome = String(f.nome || 'arquivo.xml');
+    try {
+      const xml = String(f.xml || '');
+      if (xml.length > 400000) throw new Error('Arquivo grande demais para uma NFS-e.');
+      const n = lerNfse(xml);
+      if (!/^\d{50}$/.test(n.chave)) throw new Error('Não é uma NFS-e autorizada (chave de acesso não encontrada).');
+      const { data: nota } = await db.from('nfse_notas').select('*').eq('chave_acesso', n.chave).maybeSingle();
+      if (!nota) throw new Error('Nenhuma nota no Contaggio com a chave ' + n.chave.slice(-12) + '.');
+      const xmlPath = `nfse/${nota.client_id}/NFSe-${nota.numero_nfse || n.nNFSe || n.chave}.xml`;
+      const up = await db.storage.from(BUCKET).upload(xmlPath, Buffer.from(xml, 'utf-8'), { contentType: 'application/xml', upsert: true });
+      if (up.error) throw new Error(up.error.message);
+      await db.from('nfse_notas').update({ xml_path: xmlPath, updated_at: new Date().toISOString() }).eq('id', nota.id);
+      resultados.push({ nome, ok: true, numero: nota.numero_nfse || n.nNFSe });
+    } catch (e) { resultados.push({ nome, ok: false, erro: e.message }); }
+  }
+  return { resultados };
+}
+
+// ------------------------------------------------------------------ envio por e-mail (Gmail da Aggio, SMTP com senha de app)
+const emailConfig = () => {
+  const user = String(process.env.SMTP_USER || '').trim();
+  const pass = String(process.env.SMTP_PASS || '').replace(/\s+/g, '');
+  return { user, pass, ok: !!(user && pass), nome: process.env.SMTP_FROM_NAME || 'Aggio Contábil', host: process.env.SMTP_HOST || 'smtp.gmail.com', porta: Number(process.env.SMTP_PORT || 465) };
+};
+const emailValido = (e) => /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/.test(e);
+
+async function acaoEmailPreparar(a, corpo) {
+  exigirGestao(a);
+  const nota = await notaDoAtor(a, corpo.notaId);
+  const db = admin();
+  let para = '';
+  if (nota.tomador_doc) {
+    const { data: t } = await db.from('nfse_tomadores').select('email').eq('client_id', nota.client_id).eq('cpf_cnpj', nota.tomador_doc).maybeSingle();
+    if (t && t.email) para = t.email;
+  }
+  if (!para && nota.xml_path) { try { const n = lerNfse(await lerXmlDaNota(db, nota)); para = (n.toma && n.toma.email) || ''; } catch (_) { /* sem sugestão */ } }
+  const { data: ult } = await db.from('nfse_envios').select('para,created_at,ok').eq('nota_id', nota.id).eq('ok', true).order('created_at', { ascending: false }).limit(1);
+  const c = emailConfig();
+  return {
+    configurado: c.ok, remetente: c.ok ? c.user : '', para,
+    assunto: `NFS-e nº ${nota.numero_nfse || ''} - ${nota.prestador_nome || ''}`.trim(),
+    mensagem: `Olá!\n\nSegue em anexo a NFS-e nº ${nota.numero_nfse || ''} emitida por ${nota.prestador_nome || 'nosso escritório'}, no valor de ${Number(nota.valor || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}, em PDF (DANFSe) e XML.\n\nQualquer dúvida, é só responder este e-mail.\n\nAtenciosamente,\n${c.nome}`,
+    ultimoEnvio: ult && ult[0] ? { para: ult[0].para, em: ult[0].created_at } : null,
+  };
+}
+
+async function acaoEnviarEmail(a, corpo) {
+  exigirGestao(a);
+  const c = emailConfig();
+  if (!c.ok) throw erro(503, 'O envio por e-mail ainda não foi configurado no servidor (faltam SMTP_USER e SMTP_PASS no Vercel).');
+  const nota = await notaDoAtor(a, corpo.notaId);
+  if (nota.status !== 'autorizada' && nota.status !== 'cancelada') throw erro(400, 'Só é possível enviar notas autorizadas.');
+  const destinos = String(corpo.para || '').split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean);
+  if (!destinos.length) throw erro(400, 'Informe o e-mail do destinatário.');
+  if (destinos.length > 5) throw erro(400, 'No máximo 5 destinatários por envio.');
+  const ruins = destinos.filter((x) => !emailValido(x));
+  if (ruins.length) throw erro(400, 'E-mail inválido: ' + ruins[0]);
+  const assunto = String(corpo.assunto || '').slice(0, 200) || `NFS-e nº ${nota.numero_nfse || ''}`;
+  const mensagem = String(corpo.mensagem || '').slice(0, 5000);
+  const anexarPdf = corpo.anexarPdf !== false, anexarXml = corpo.anexarXml !== false;
+  if (!anexarPdf && !anexarXml) throw erro(400, 'Escolha ao menos um anexo.');
+  const db = admin();
+  const xml = await lerXmlDaNota(db, nota);
+  const anexos = [];
+  if (anexarPdf) anexos.push({ filename: nomeArquivo(nota, 'pdf'), content: (await pdfDaNota(db, nota, xml)).buf, contentType: 'application/pdf' });
+  if (anexarXml) anexos.push({ filename: nomeArquivo(nota, 'xml'), content: Buffer.from(xml, 'utf-8'), contentType: 'application/xml' });
+  const nodemailer = require('nodemailer');
+  const transp = nodemailer.createTransport({ host: c.host, port: c.porta, secure: c.porta === 465, auth: { user: c.user, pass: c.pass }, connectionTimeout: 15000, socketTimeout: 30000 });
+  const esc = (t) => String(t).replace(/[&<>]/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[m]));
+  let ok = true, msgErro = null;
+  try {
+    await transp.sendMail({ from: `"${c.nome}" <${c.user}>`, to: destinos.join(', '), subject: assunto, text: mensagem, html: `<div style="font-family:Arial,sans-serif;font-size:14px;color:#1e293b;line-height:1.5">${esc(mensagem).replace(/\n/g, '<br>')}</div>`, attachments: anexos });
+  } catch (e) {
+    ok = false; msgErro = e.message;
+  }
+  await db.from('nfse_envios').insert({ nota_id: nota.id, para: destinos.join(', '), assunto, ok, erro: msgErro, enviado_por: a.userId || null });
+  if (!ok) {
+    const auth = /Invalid login|Username and Password|535|534|auth/i.test(msgErro || '');
+    throw erro(502, auth ? 'O Gmail recusou o login. Confira o e-mail e a senha de app configurados no Vercel (SMTP_USER / SMTP_PASS).' : 'Não consegui enviar o e-mail: ' + msgErro);
+  }
+  return { ok: true, para: destinos.join(', ') };
 }
 
 // ------------------------------------------------------------------ cadastro do emissor (equipe)
@@ -605,6 +716,9 @@ const ACOES = {
   conciliar: acaoConciliar,
   cancelar: acaoCancelar,
   baixar: acaoBaixar,
+  anexar_xml: acaoAnexarXml,
+  email_preparar: acaoEmailPreparar,
+  enviar_email: acaoEnviarEmail,
   consultar_cnpj: acaoConsultarCnpj,
   inspecionar_certificado: acaoInspecionarCertificado,
   salvar_emissor: acaoSalvarEmissor,
