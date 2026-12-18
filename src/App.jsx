@@ -23,6 +23,7 @@ import Comissionadores from './pages/comercial/Comissionadores'
 import DocumentoComercial from './pages/comercial/DocumentoComercial'
 import ClienteApp from './pages/cliente/ClienteApp'
 import NoticiasAdmin from './pages/noticias/NoticiasAdmin'
+import EmissorNfse from './pages/nfse/EmissorNfse'
 
 function Carregando() {
   const { signOut } = useAuth()
@@ -83,6 +84,7 @@ function AppRoutes() {
               <Route path="/relatorios" element={<Relatorios />} />
               <Route path="/usuarios" element={<Usuarios />} />
 <Route path="/noticias-admin" element={<NoticiasAdmin />} />
+<Route path="/emissor-nfse" element={<EmissorNfse />} />
             </Routes>
           </Layout>
         </AreaLogada></PrivateRoute>
