@@ -1,4 +1,4 @@
-import { Link, useLocation } from 'react-router-dom'
+import { Link, Navigate, useLocation } from 'react-router-dom'
 import { Users, Handshake, ShieldCheck, BarChart2 } from 'lucide-react'
 import { S } from './estilos'
 import ConfigClientes from './ConfigClientes'
@@ -16,7 +16,8 @@ export const ABAS_NFSE = [
 
 export default function EmissorNfse() {
   const { pathname } = useLocation()
-  const id = pathname.split('/')[2] || 'clientes'
+  if (!pathname.split('/')[2]) return <Navigate to="/emissor-nfse/clientes" replace />
+  const id = pathname.split('/')[2]
   const aba = ABAS_NFSE.find((a) => a.id === id) || ABAS_NFSE[0]
 
   return (
