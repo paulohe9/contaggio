@@ -17,6 +17,7 @@ const { carregarCertificado } = require('./certificado.cjs');
 const { comDicas } = require('./dicasErro.cjs');
 const { consultarCnpj } = require('./consultaCnpj.cjs');
 const { gerarDanfsePdf, lerNfse } = require('./danfse.cjs');
+const R = require('./relatorio.cjs');
 const { somenteDigitos, cpfValido, cnpjValido } = require('./documentos.cjs');
 
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://yooxnlvqzpnevsuxntei.supabase.co';
@@ -235,7 +236,8 @@ async function acaoSimular(a, corpo) {
 
 function verificarPermissaoEmitir(a, linha) {
   if (!linha.ativo) throw erro(403, 'O emissor deste cliente está desativado.');
-  if (!linha.tem_certificado) throw erro(400, 'O certificado digital deste cliente ainda não foi enviado.');
+  // Por procuração usa o certificado do escritório (se faltar, segredoDoEmissor avisa); nos demais, precisa do certificado do cliente.
+  if (linha.certificado_modo !== 'procuracao' && !linha.tem_certificado) throw erro(400, 'O certificado digital deste cliente ainda não foi enviado.');
   if (a.role === 'cliente') {
     if (!linha.cliente_pode_emitir) throw erro(403, 'A emissão online ainda não foi liberada para a sua empresa. Fale com o escritório.');
     if (linha.ambiente === 'producao' && !linha.producao_liberada) throw erro(403, 'A emissão em produção ainda não foi liberada. Fale com o escritório.');
@@ -519,6 +521,78 @@ async function acaoConsultarCnpj(a, corpo) {
   return consultarCnpj(corpo.cnpj);
 }
 
+// ------------------------------------------------------------------ relatórios (equipe: admin/gerente)
+const hojeBR = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Fortaleza' });
+
+/** Lê todas as notas autorizadas em produção que batem com o filtro (páginas de 1000). */
+async function lerNotasAutorizadas(filtrar, colunas) {
+  const db = admin();
+  let todas = [];
+  for (let de = 0; ; de += 1000) {
+    const { data, error } = await filtrar(db.from('nfse_notas').select(colunas).eq('status', 'autorizada').eq('ambiente', 'producao').order('competencia').order('id').range(de, de + 999));
+    if (error) throw erro(500, error.message);
+    todas = todas.concat(data || []);
+    if (!data || data.length < 1000) break;
+  }
+  return todas;
+}
+
+async function acaoRelatorioClientes(a) {
+  exigirGestao(a);
+  const db = admin();
+  const [{ data: clientes }, notas] = await Promise.all([
+    db.from('clients').select('id,cnpj,razao_social,nome_fantasia').order('razao_social'),
+    lerNotasAutorizadas((q) => q.not('competencia', 'is', null), 'prestador_cnpj,valor,competencia'),
+  ]);
+  const por = new Map();
+  for (const n of notas) {
+    const g = por.get(n.prestador_cnpj) || { notas: 0, total: 0, anos: new Set() };
+    g.notas += 1; g.total += Number(n.valor) || 0; g.anos.add(Number(String(n.competencia).slice(0, 4)));
+    por.set(n.prestador_cnpj, g);
+  }
+  return {
+    anoAtual: Number(hojeBR().slice(0, 4)),
+    clientes: (clientes || []).map((c) => {
+      const g = por.get(somenteDigitos(c.cnpj));
+      return { id: c.id, nome: c.nome_fantasia || c.razao_social, razao: c.razao_social, cnpj: c.cnpj, notas: g ? g.notas : 0, total: g ? Math.round(g.total * 100) / 100 : 0, anos: g ? [...g.anos].sort((x, y) => y - x) : [] };
+    }),
+  };
+}
+
+async function montarRelatorio(a, corpo) {
+  exigirGestao(a);
+  const clientId = clienteAlvo(a, corpo);
+  const db = admin();
+  const { data: cli } = await db.from('clients').select('id,cnpj,razao_social,nome_fantasia').eq('id', clientId).maybeSingle();
+  if (!cli) throw erro(404, 'Cliente não encontrado.');
+  const cnpj = somenteDigitos(cli.cnpj);
+  if (cnpj.length !== 14) throw erro(400, 'Este cliente não tem CNPJ cadastrado.');
+  const hoje = hojeBR();
+  const ano = Number(corpo.ano) || Number(hoje.slice(0, 4));
+  if (ano < 2020 || ano > 2100) throw erro(400, 'Ano inválido.');
+  const [notas, ant, { data: em }] = await Promise.all([
+    lerNotasAutorizadas((q) => q.eq('prestador_cnpj', cnpj).gte('competencia', `${ano}-01-01`).lte('competencia', `${ano}-12-31`), 'numero_nfse,valor,competencia,descricao,tomador_doc,tomador_nome,servico'),
+    lerNotasAutorizadas((q) => q.eq('prestador_cnpj', cnpj).gte('competencia', `${ano - 1}-01-01`).lte('competencia', `${ano - 1}-12-31`), 'valor,competencia'),
+    db.from('nfse_emissores').select('regime').eq('client_id', clientId).maybeSingle(),
+  ]);
+  const totalAnoAnterior = {};
+  for (const n of ant) { const m = Number(String(n.competencia).slice(5, 7)); totalAnoAnterior[m] = (totalAnoAnterior[m] || 0) + (Number(n.valor) || 0); }
+  return R.agregar(notas, {
+    ano, mesDe: corpo.mesDe, mesAte: corpo.mesAte, servico: corpo.servico || '', tomador: corpo.tomador || '', agrupar: corpo.agrupar,
+    hoje, totalAnoAnterior, regimeOp: em && em.regime ? em.regime.opSimpNac : '',
+    cliente: { nome: cli.razao_social, cnpj: cli.cnpj },
+  });
+}
+
+async function acaoRelatorio(a, corpo) { return montarRelatorio(a, corpo); }
+
+async function acaoRelatorioPdf(a, corpo) {
+  const rel = await montarRelatorio(a, corpo);
+  const pdf = await R.gerarPdf(rel);
+  const slug = String(rel.cliente.nome || 'cliente').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+  return { nome: `Relatorio-NFSe-${slug}-${rel.ano}.pdf`, pdfBase64: pdf.toString('base64') };
+}
+
 async function acaoMarcarPendentes() {
   // "enviando" há mais de 90 s não está mais em andamento: vira pendente para conciliar.
   const limite = new Date(Date.now() - 90_000).toISOString();
@@ -537,6 +611,9 @@ const ACOES = {
   procurador_info: acaoProcuradorInfo,
   salvar_procurador: acaoSalvarProcurador,
   testar_conexao: acaoTestarConexao,
+  relatorio_clientes: acaoRelatorioClientes,
+  relatorio: acaoRelatorio,
+  relatorio_pdf: acaoRelatorioPdf,
 };
 
 async function handler(req, res) {
